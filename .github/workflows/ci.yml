@@ -33,4 +33,4 @@ jobs:
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
       - name: Run browser smoke test
-        run: pytest -q tests/browser_smoke.py
+        run: python tests/browser_smoke.py

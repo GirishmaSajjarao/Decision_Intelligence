@@ -76,7 +76,7 @@ def column_roles(df):
             vals=pd.to_numeric(non,errors="coerce").sort_values().to_numpy()
             sequential=len(vals)>3 and np.allclose(np.diff(vals),1)
         if not non.size or unique<=1: role="constant_or_near_constant"
-        elif id_name or uuid_like or (ratio>.98 and (sequential or k in ("numeric","categorical"))): role="identifier"
+        elif id_name or uuid_like or (ratio>.98 and sequential): role="identifier"
         elif k=="datetime": role="datetime"
         elif k=="text": role="text"
         elif k=="numeric" and unique<=min(20,max(5,int(n*.05))): role="discrete_numerical"
