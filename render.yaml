@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: nextgen-ai
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python run.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: NEXTGEN_HOST
+        value: 0.0.0.0
+      - key: NEXTGEN_SECURE_COOKIE
+        value: "1"
+      - key: NEXTGEN_DATA_DIR
+        value: /var/data/nextgen
+      - key: PYTHON_VERSION
+        value: 3.12.10
+    disk:
+      name: nextgen-data
+      mountPath: /var/data
+      sizeGB: 5

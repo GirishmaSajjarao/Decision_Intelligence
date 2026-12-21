@@ -1,0 +1,448 @@
+import os, json, time, threading, shutil, secrets, io, re, logging, sqlite3
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from datetime import datetime, timezone
+import joblib
+import pandas as pd
+import numpy as np
+from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Depends
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from . import store as db, data, ml
+
+BASE=Path(__file__).resolve().parents[1]
+logging.basicConfig(level=logging.INFO)
+log=logging.getLogger("nextgen")
+db.init()
+app=FastAPI(title="NEXTGEN AI",version="4.0.0")
+lock=threading.RLock()
+pool=ThreadPoolExecutor(max_workers=1)
+COOKIE="nextgen_session"
+secure_cookie=os.getenv("NEXTGEN_SECURE_COOKIE","0")=="1"
+auth_attempts=defaultdict(deque)
+auth_lock=threading.Lock()
+def throttle(request):
+    key=request.client.host if request.client else "unknown"
+    now=time.monotonic()
+    with auth_lock:
+        if len(auth_attempts)>2000:
+            for k in list(auth_attempts):
+                if not auth_attempts[k] or auth_attempts[k][-1]<now-60: auth_attempts.pop(k,None)
+        q=auth_attempts[key]
+        while q and q[0]<now-60: q.popleft()
+        if len(q)>=20: raise HTTPException(429,"Too many authentication attempts. Retry in one minute.")
+        q.append(now)
+
+class Account(BaseModel):
+    email:str=Field(min_length=5,max_length=254)
+    password:str=Field(min_length=10,max_length=128)
+class ProjectName(BaseModel):
+    name:str=Field(min_length=1,max_length=100)
+
+@app.middleware("http")
+async def security(request:Request, call_next):
+    origin=request.headers.get("origin")
+    if request.method not in ("GET","HEAD","OPTIONS") and origin:
+        from urllib.parse import urlparse
+        if urlparse(origin).netloc!=request.headers.get("host"):
+            return JSONResponse({"detail":"Cross-origin mutations are not allowed."},status_code=403)
+    r=await call_next(request)
+    r.headers["X-Content-Type-Options"]="nosniff"
+    r.headers["X-Frame-Options"]="DENY"
+    r.headers["Referrer-Policy"]="no-referrer"
+    r.headers["Cache-Control"]="no-store"
+    return r
+@app.exception_handler(ValueError)
+def bad_value(request,e): return JSONResponse({"detail":str(e)},status_code=422)
+@app.exception_handler(KeyError)
+def not_found(request,e): return JSONResponse({"detail":str(e).strip("'")},status_code=404)
+def current(r:Request):
+    u=db.get_user(r.cookies.get(COOKIE))
+    if not u: raise HTTPException(401,"Log in first.")
+    return u["id"]
+def respond_session(u,email):
+    r=JSONResponse({"email":email})
+    r.set_cookie(COOKIE,db.new_session(u),httponly=True,secure=secure_cookie,samesite="strict",max_age=604800)
+    return r
+@app.get("/api/health")
+def health(): return {"status":"ok","version":"4.0.0"}
+@app.post("/api/register")
+def register(body:Account,request:Request):
+    throttle(request)
+    email=body.email.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",email): raise ValueError("Enter a valid email.")
+    u=db.uid()
+    try:
+        with db.conn() as c: c.execute("INSERT INTO users VALUES(?,?,?)",(u,email,db.password_hash(body.password)))
+    except sqlite3.IntegrityError: raise HTTPException(409,"Email already registered.")
+    return respond_session(u,email)
+@app.post("/api/login")
+def login(body:Account,request:Request):
+    throttle(request)
+    email=body.email.strip().lower()
+    with db.conn() as c: u=c.execute("SELECT * FROM users WHERE email=?",(email,)).fetchone()
+    if not u or not db.verify(body.password,u["password"]): raise HTTPException(401,"Invalid email or password.")
+    return respond_session(u["id"],email)
+@app.post("/api/logout")
+def logout(r:Request):
+    with db.conn() as c: c.execute("DELETE FROM sessions WHERE token=?",(db.token_hash(r.cookies.get(COOKIE,"")),))
+    res=JSONResponse({"ok":True}); res.delete_cookie(COOKIE); return res
+@app.get("/api/me")
+def me(r:Request):
+    u=db.get_user(r.cookies.get(COOKIE))
+    if not u: raise HTTPException(401,"Log in first.")
+    return {"email":u["email"]}
+@app.get("/api/projects")
+def projects(u=Depends(current)):
+    with db.conn() as c: rows=c.execute("SELECT id,name,created,state FROM projects WHERE user_id=? ORDER BY created DESC",(u,)).fetchall()
+    return [{"id":r["id"],"name":r["name"],"created":r["created"],"dataset":json.loads(r["state"])["dataset"],"completed":len(json.loads(r["state"])["completed"])} for r in rows]
+@app.post("/api/projects")
+def create(body:ProjectName,u=Depends(current)):
+    name=body.name.strip()
+    if not name: raise ValueError("Enter a project name.")
+    p=db.uid()
+    with db.conn() as c: c.execute("INSERT INTO projects VALUES(?,?,?,?,?)",(p,u,name,time.time(),json.dumps(db.blank())))
+    return db.project(u,p)
+@app.get("/api/projects/{p}")
+def read(p:str,u=Depends(current)): return db.project(u,p)
+@app.patch("/api/projects/{p}")
+def rename(p:str,body:ProjectName,u=Depends(current)):
+    db.project(u,p)
+    if not body.name.strip(): raise ValueError("Enter a project name.")
+    with db.conn() as c: c.execute("UPDATE projects SET name=? WHERE id=? AND user_id=?",(body.name.strip(),p,u))
+    return db.project(u,p)
+def busy(s):
+    if s["job"]["status"]=="running": raise HTTPException(409,"Training is running. Wait until it finishes.")
+@app.delete("/api/projects/{p}")
+def delete(p:str,u=Depends(current)):
+    with lock:
+        s=db.project(u,p)["state"]; busy(s)
+        with db.conn() as c: c.execute("DELETE FROM projects WHERE id=? AND user_id=?",(p,u))
+        shutil.rmtree(db.folder(u,p),ignore_errors=True)
+    return {"ok":True}
+
+def active(u,p,s): return db.folder(u,p,s["dataset"]["id"])
+def original(u,p,s): return pd.read_pickle(active(u,p,s)/"source.pkl")
+def cleaned(u,p,s): return pd.read_pickle(active(u,p,s)/"clean.pkl")
+def bundle(u,p,s): return joblib.load(active(u,p,s)/"model.joblib")
+def utc(): return datetime.now(timezone.utc).isoformat()
+def ingest(u,p,name,raw):
+    with lock:
+        s=db.project(u,p)["state"]; busy(s)
+        try: df=data.parse(raw,name)
+        except Exception as e: raise ValueError("Dataset validation failed: "+str(e)) from e
+        version=db.uid(); d=db.folder(u,p,version); d.mkdir(parents=True)
+        try:
+            (d/("source"+Path(name).suffix.lower())).write_bytes(raw)
+            df.to_pickle(d/"source.pkl")
+            meta={"id":version,"name":Path(name).name,"rows":len(df),"columns":list(df.columns),"size_bytes":len(raw),"uploaded_at":utc()}
+            (d/"metadata.json").write_text(json.dumps(meta))
+            new=db.blank(); new["dataset"]=meta; new["versions"]=s["versions"]+[meta]; new["models"]=s["models"]
+            db.save(u,p,new,"dataset_validated")
+        except Exception:
+            shutil.rmtree(d,ignore_errors=True); raise
+        return db.project(u,p)
+@app.post("/api/projects/{p}/upload")
+async def upload(p:str,file:UploadFile=File(...),u=Depends(current)):
+    db.project(u,p)
+    raw=await file.read(data.MAX_BYTES+1)
+    return ingest(u,p,file.filename or "",raw)
+@app.get("/api/samples")
+def samples(u=Depends(current)):
+    return sorted(x.name for x in (BASE/"sample_data").glob("*.csv"))
+@app.post("/api/projects/{p}/sample/{name}")
+def sample(p:str,name:str,u=Depends(current)):
+    if name not in samples(u): raise KeyError("Sample not found.")
+    return ingest(u,p,name,(BASE/"sample_data"/name).read_bytes())
+@app.get("/api/projects/{p}/datasets/{version}")
+def source_download(p:str,version:str,u=Depends(current)):
+    s=db.project(u,p)["state"]; meta=next((m for m in s["versions"] if m["id"]==version),None)
+    if not meta: raise KeyError("Dataset not found.")
+    return FileResponse(db.folder(u,p,version)/("source"+Path(meta["name"]).suffix.lower()),filename=meta["name"])
+@app.get("/api/projects/{p}/stages/{stage}")
+def result(p:str,stage:str,u=Depends(current)):
+    s=db.project(u,p)["state"]; db.check_stage(s,stage)
+    return {"stage":stage,"completed":stage in s["completed"],"result":s["results"].get(stage)}
+def config(df,body):
+    task=body.get("task"); target=body.get("target") or None; group=body.get("group") or None; date=body.get("date") or None
+    if task not in ["classification","regression","forecasting","clustering","anomaly"]: raise ValueError("Choose a supported task.")
+    if task in ("classification","regression","forecasting") and target not in df: raise ValueError("Choose a valid target column.")
+    if task in ("clustering","anomaly"): target=None
+    if group and (group not in df or group==target or task not in ("classification","regression")): raise ValueError("Invalid grouping column.")
+    if task=="forecasting" and (date not in df or date==target): raise ValueError("Choose a valid timestamp column.")
+    metrics={"classification":["f1","accuracy","precision","recall","roc_auc"],"regression":["rmse","mae","r2"],"forecasting":["rmse","mae","r2"],"clustering":["silhouette"],"anomaly":["alert_stability"]}
+    m=body.get("metric") or metrics[task][0]
+    if m not in metrics[task]: raise ValueError("Choose a metric for this task.")
+    excl=body.get("exclude",[])
+    if not isinstance(excl,list) or any(c not in df.columns for c in excl): raise ValueError("Invalid excluded columns.")
+    return {"task":task,"target":target,"date":date,"group":group,"metric":m,"exclude":excl}
+def train_job(u,p,version):
+    try:
+        s=db.project(u,p)["state"]; b=ml.train(cleaned(u,p,s),s["results"]["task"]["selection"],s["results"]["features"])
+        with lock:
+            s=db.project(u,p)["state"]
+            if s["dataset"]["id"]!=version: return
+            d=active(u,p,s); tmp=d/"model.tmp"; joblib.dump(b,tmp); tmp.replace(d/"model.joblib")
+            model={"id":db.uid(),"dataset_id":version,"trained_at":utc(),"selected":b["training"]["selected"],"metric":b["training"]["metric"],"validation_score":b["training"]["validation_score"]}
+            s["models"].append(model); s["active_model"]=model; db.finish(s,"train",b["training"]|{"model_version":model["id"]})
+            s["job"]={"status":"done"}; db.save(u,p,s,"model_trained")
+    except Exception as e:
+        log.exception("Training failed")
+        with lock:
+            s=db.project(u,p)["state"]; s["job"]={"status":"error","detail":str(e)}; db.save(u,p,s,"training_failed")
+def records_to_json(X): return data.plain(X.replace({np.nan:None}).to_dict("records"))
+def predict_and_save(u,p,s,body):
+    b=bundle(u,p,s); records=body.get("records"); horizon=int(body.get("horizon",5))
+    result=ml.predict(b,records,horizon)
+    actual=body.get("actual")
+    outcome=None
+    if actual is not None:
+        if b["task"] not in ("classification","regression") or not isinstance(actual,list) or len(actual)!=len(result): raise ValueError("Actual outcomes must match prediction rows for supervised tasks.")
+        if any(v is None for v in actual): raise ValueError("Actual outcome column contains missing values. Remove it or supply every actual outcome.")
+        if b["task"]=="classification":
+            yy=[str(v) for v in actual]; pp=[str(r["prediction"]) for r in result]
+            outcome={"accuracy":ml.metric_value("classification","accuracy",yy,pp),"f1":ml.metric_value("classification","f1",yy,pp)}
+        else:
+            yy=np.asarray(actual,dtype=float); pp=np.asarray([r["prediction"] for r in result],dtype=float)
+            if not np.isfinite(yy).all(): raise ValueError("Actual outcomes must be finite.")
+            outcome={m:ml.metric_value("regression",m,yy,pp) for m in ("mae","rmse")}
+    batch={"id":db.uid(),"timestamp":utc(),"model_version":s["active_model"]["id"],"rows":len(result),"outcomes":data.plain(outcome)}
+    d=active(u,p,s)/"predictions"; d.mkdir(exist_ok=True)
+    (d/(batch["id"]+".json")).write_text(json.dumps(data.plain({"batch":batch,"inputs":records,"predictions":result,"actual":actual}),allow_nan=False))
+    history=s.get("prediction_history",[]); history.append(batch); s["prediction_history"]=history
+    for x in ["decisions","review","monitor","reports"]:
+        if x in s["completed"]: s["completed"].remove(x)
+        s["results"].pop(x,None)
+    return batch|{"preview":result[:25],"preview_note":"Preview at most 25; export contains every prediction.","history":history}
+def latest(u,p,s):
+    batch=s["prediction_history"][-1]
+    return json.loads((active(u,p,s)/"predictions"/(batch["id"]+".json")).read_text())
+def decisions(u,p,s):
+    batch=latest(u,p,s); task=s["results"]["task"]["selection"]["task"]
+    recommendations=[]
+    for i,r in enumerate(batch["predictions"][:25]):
+        if task=="classification":
+            confidence=r.get("max_probability"); action="Prioritize human review" if confidence is not None and confidence<.7 else "Review predicted class against business policy"
+            evidence=f"Predicted class: {r['prediction']}; max model probability: {confidence:.3f}." if confidence is not None else f"Predicted class: {r['prediction']}."
+        elif task=="anomaly": action="Investigate unusual record" if r["prediction"]==-1 else "Retain for routine monitoring"; evidence=f"Model anomaly label: {r['prediction']}."
+        elif task=="clustering": action="Inspect segment characteristics before defining actions"; evidence=f"Assigned cluster: {r['prediction']}."
+        else: action="Compare predicted value with operational thresholds and capacity"; evidence=f"Model estimate: {r['prediction']:.6g}."
+        recommendations.append({"id":f"{batch['batch']['id']}:{i}","record":i+1,"action":action,"evidence":evidence,"expected_impact":None,"limitation":"No causal impact model or domain policy supplied; human approval required.","status":"pending"})
+    return {"batch":batch["batch"]["id"],"engine":"Deterministic evidence-based rules (not LLM-generated)","recommendations":recommendations,"note":"Up to 25 review items per batch; numerical outputs come from the actual model."}
+def monitor(u,p,s):
+    batch=latest(u,p,s); rec=batch["inputs"]; baseline=cleaned(u,p,s); schema=bundle(u,p,s)["schema"]; drift=[]
+    if rec:
+        incoming=pd.DataFrame(rec)
+        for c,k in schema.items():
+            if k=="numeric":
+                a=pd.to_numeric(baseline[c],errors="coerce").dropna(); b=pd.to_numeric(incoming[c],errors="coerce").dropna()
+                sd=a.std(); value=float(abs(b.mean()-a.mean())/sd) if len(b) and sd>0 else None
+                drift.append({"feature":c,"method":"Absolute standardized mean difference","score":value,"flag":bool(value is not None and value>=.5 and len(b)>=20)})
+            elif k=="categorical":
+                a=baseline[c].fillna("(missing)").astype(str).value_counts(normalize=True); b=incoming[c].fillna("(missing)").astype(str).value_counts(normalize=True)
+                value=float(a.subtract(b,fill_value=0).abs().sum()/2)
+                drift.append({"feature":c,"method":"Total variation distance","score":value,"flag":bool(value>=.2 and len(incoming)>=20)})
+    return data.plain({"reference_rows":len(baseline),"incoming_rows":batch["batch"]["rows"],"drift":drift,"performance_on_user_supplied_outcomes":batch["batch"]["outcomes"],"recommendation":"No comparable incoming feature rows; drift not measured." if not drift else "Investigate flagged features and validate on labeled outcomes before retraining." if any(r["flag"] for r in drift) else "No flag under these heuristic thresholds; not proof of no drift.","limitations":"Exploratory drift vs cleaned dataset, not a formal significance test. Flags suppressed under 20 input rows. No degradation claim without outcomes."})
+@app.post("/api/projects/{p}/stages/{stage}")
+def run_stage(p:str,stage:str,body:dict,u=Depends(current)):
+    with lock:
+        s=db.project(u,p)["state"]; db.check_stage(s,stage); busy(s)
+        if stage in s["completed"] and stage not in ("predict","decisions","review","monitor","reports"): return db.project(u,p)
+        d=active(u,p,s)
+        if stage=="profile":
+            df=original(u,p,s); r=data.profile(df)|{"discovery":data.discovery(df)}
+        elif stage=="task":
+            df=original(u,p,s); r={"selection":config(df,body),"discovery":data.discovery(df)}
+        elif stage=="clean":
+            df,r=data.clean(original(u,p,s),s["results"]["task"]["selection"]); df.to_pickle(d/"clean.pkl"); df.to_csv(d/"clean.csv",index=False)
+        elif stage=="eda": r=data.eda(cleaned(u,p,s),s["results"]["task"]["selection"])
+        elif stage=="features": r=ml.feature_plan(cleaned(u,p,s),s["results"]["task"]["selection"])
+        elif stage=="train":
+            s["job"]={"status":"running","started_at":utc()}; db.save(u,p,s,"training_queued")
+            pool.submit(train_job,u,p,s["dataset"]["id"]); return db.project(u,p)
+        elif stage=="evaluate": r=bundle(u,p,s)["evaluation"]
+        elif stage=="explain": r=bundle(u,p,s)["explanation"]
+        elif stage=="predict": r=predict_and_save(u,p,s,body)
+        elif stage=="decisions": r=decisions(u,p,s)
+        elif stage=="review":
+            items=s["results"]["decisions"]["recommendations"]; i=int(body.get("index",0)); status=body.get("status"); comment=str(body.get("comment",""))[:2000]
+            if not 0<=i<len(items) or status not in ("approved","rejected","needs_review"): raise ValueError("Choose a valid recommendation and review decision.")
+            item=items[i]; item["status"]=status; entry={"id":item["id"],"status":status,"comment":comment,"timestamp":utc()}
+            s.setdefault("review_history",[]).append(entry); r={"current":items,"history":s["review_history"]}
+            if "reports" in s["completed"]: s["completed"].remove("reports"); s["results"].pop("reports",None)
+        elif stage=="monitor": r=monitor(u,p,s)
+        elif stage=="reports": r={"generated_at":utc(),"completed_stages":s["completed"]+["reports"],"formats":["JSON","PDF","XLSX","CSV prediction records"]}
+        else: raise ValueError("Unknown stage.")
+        db.finish(s,stage,data.plain(r)); db.save(u,p,s,stage+"_completed")
+        return db.project(u,p)
+
+@app.post("/api/projects/{p}/rerun-evaluation")
+def rerun_evaluation(p:str,body:dict=None,u=Depends(current)):
+    """Reset model-dependent stages so training/evaluation can be rerun cleanly."""
+    with lock:
+        project=db.project(u,p); s=project["state"]; busy(s)
+        if not s.get("dataset") or "task" not in s.get("completed",[]):
+            raise ValueError("Complete dataset profiling and task selection before rerunning evaluation.")
+        choice=(body or {}).get("model","auto")
+        allowed={"auto","Logistic regression","Decision tree","Random forest","Extra trees","Gradient boosting"}
+        if choice not in allowed: raise ValueError("Unsupported model selection.")
+        keep=[x for x in s["completed"] if x in ("profile","task")]
+        s["completed"]=keep
+        for key in ("clean","eda","features","train","evaluate","explain","predict","decisions","review","monitor","reports"):
+            s["results"].pop(key,None)
+        s["results"]["task"]["selection"]["random_state"]=secrets.randbelow(2_000_000_000)+1
+        s["results"]["task"]["selection"]["model_choice"]=choice
+        s["job"]={"status":"idle"}
+        db.save(u,p,s,"evaluation_rerun_requested")
+        return db.project(u,p)
+@app.post("/api/projects/{p}/predict-file")
+async def predict_file(p:str,file:UploadFile=File(...),u=Depends(current)):
+    state=db.project(u,p)["state"]; db.check_stage(state,"predict"); busy(state)
+    raw=await file.read(data.MAX_BYTES+1)
+    # Prediction files may have a single row; same file and schema limits, without the ingestion minimum.
+    if not raw or len(raw)>data.MAX_BYTES: raise ValueError("File empty or too large.")
+    ext=Path(file.filename or "").suffix.lower()
+    try:
+        if ext not in (".csv",".xlsx",".xls"): raise ValueError("Prediction files must be CSV or Excel.")
+        frame=data.parse(raw,file.filename,min_rows=1)
+        if len(frame)>10000: raise ValueError("Prediction batch exceeds 10,000 rows.")
+    except Exception as e: raise ValueError("Prediction file parsing failed: "+str(e)) from e
+    with lock:
+        s=db.project(u,p)["state"]; db.check_stage(s,"predict"); busy(s)
+        target=s["results"]["task"]["selection"].get("target")
+        actual=data.plain(frame.pop(target).tolist()) if target in frame else None
+        r=predict_and_save(u,p,s,{"records":records_to_json(frame),"actual":actual}); db.finish(s,"predict",r); db.save(u,p,s,"batch_prediction")
+        return db.project(u,p)
+@app.get("/api/projects/{p}/predictions/{batch}/csv")
+def download_prediction(p:str,batch:str,u=Depends(current)):
+    s=db.project(u,p)["state"]; db.check_stage(s,"predict")
+    if not any(x["id"]==batch for x in s.get("prediction_history",[])): raise KeyError("Prediction batch not found.")
+    record=json.loads((active(u,p,s)/"predictions"/(batch+".json")).read_text())
+    frame=pd.json_normalize(record["predictions"]).add_prefix("output.");
+    if record["inputs"]: frame=pd.concat([pd.DataFrame(record["inputs"]).add_prefix("input."),frame],axis=1)
+    if record.get("actual") is not None: frame["actual"]=record["actual"]
+    frame["model_version"]=record["batch"]["model_version"]; frame["timestamp"]=record["batch"]["timestamp"]
+    return Response(safe_frame(frame).to_csv(index=False),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=predictions.csv"})
+def safe_frame(frame):
+    # protect CSV/XLSX consumers against formula injection
+    return frame.map(lambda x:"'"+x if isinstance(x,str) and x.startswith(("=","+","-","@","\t","\r")) else x)
+@app.get("/api/projects/{p}/cleaned")
+def download_clean(p:str,u=Depends(current)):
+    s=db.project(u,p)["state"]; db.check_stage(s,"clean")
+    if "clean" not in s["completed"]: raise HTTPException(409,"Complete cleaning first.")
+    return Response(safe_frame(cleaned(u,p,s)).to_csv(index=False),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=cleaned.csv"})
+@app.get("/api/projects/{p}/reports/{fmt}")
+def reports(p:str,fmt:str,u=Depends(current)):
+    project=db.project(u,p); s=project["state"]; db.check_stage(s,"reports")
+    if "reports" not in s["completed"]: raise HTTPException(409,"Generate reports first.")
+    evaluation=s["results"].get("evaluate",{}); training=s["results"].get("train",{})
+    report_time=utc()
+    payload={"report_metadata":{"title":"NEXTGEN AI 4.0 Decision Intelligence Report","project":project["name"],"generated_at":report_time,"completed_stages":s["completed"]},"executive_summary":{"dataset_name":s["dataset"].get("name"),"rows":s["dataset"].get("rows"),"columns":len(s["dataset"].get("columns",[])),"task":s.get("results",{}).get("task",{}).get("selection",{}).get("task"),"selected_model":training.get("selected"),"evaluation_metrics":evaluation.get("metrics",{})},"dataset":s["dataset"],"results":s["results"],"model_registry":s["models"],"dataset_versions":s["versions"],"prediction_history":s.get("prediction_history",[]),"review_history":s.get("review_history",[]),"limitations":["Only completed workflow outputs are included.","Statistical associations and model scores do not establish causality."]}
+    if fmt=="json": content=json.dumps(payload,indent=2).encode(); media="application/json"
+    elif fmt=="xlsx":
+        buf=io.BytesIO()
+        with pd.ExcelWriter(buf,engine="openpyxl") as writer:
+            summary_rows=[{"Measure":"Dataset","Value":s["dataset"].get("name")},{"Measure":"Rows","Value":s["dataset"].get("rows")},{"Measure":"Columns","Value":len(s["dataset"].get("columns",[]))},{"Measure":"Task","Value":s.get("results",{}).get("task",{}).get("selection",{}).get("task")},{"Measure":"Selected model","Value":training.get("selected")},{"Measure":"Test rows","Value":evaluation.get("test_rows")}]
+            summary_rows.extend({"Measure":k.replace("_"," ").title(),"Value":v} for k,v in evaluation.get("metrics",{}).items())
+            pd.DataFrame(summary_rows).to_excel(writer,sheet_name="Executive summary",index=False)
+            for stage,result in s["results"].items():
+                rows=[]
+                for k,v in result.items():
+                    if isinstance(v,dict) and k in ("metrics","selection"):
+                        rows.extend({"field":f"{k}.{a}","value":b} for a,b in v.items() if not isinstance(b,(dict,list)))
+                    elif isinstance(v,list) and v and isinstance(v[0],dict): rows.extend(v[:10000])
+                    elif not isinstance(v,(dict,list)): rows.append({"field":k,"value":v})
+                if not rows: rows=[{"field":"technical_details","value":"See JSON export for complete nested results"}]
+                safe_frame(pd.DataFrame(rows)).to_excel(writer,sheet_name=stage[:31],index=False)
+            safe_frame(pd.DataFrame(s["models"] or [{"message":"No model registry entries"}])).to_excel(writer,sheet_name="model_registry",index=False)
+            from openpyxl.styles import Font, PatternFill, Alignment
+            for ws in writer.book.worksheets:
+                ws.freeze_panes="A2"; ws.auto_filter.ref=ws.dimensions
+                for cell in ws[1]:
+                    cell.font=Font(bold=True,color="FFFFFF"); cell.fill=PatternFill(patternType="solid",fgColor="1F4E78"); cell.alignment=Alignment(horizontal="center")
+                for col in ws.columns:
+                    letter=col[0].column_letter; ws.column_dimensions[letter].width=min(42,max(12,max(len(str(x.value or "")) for x in col)+2))
+        content=buf.getvalue(); media="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif fmt=="pdf":
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Image
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.graphics.charts.barcharts import VerticalBarChart
+        buf=io.BytesIO(); doc=SimpleDocTemplate(buf,pagesize=A4,rightMargin=16*mm,leftMargin=16*mm,topMargin=15*mm,bottomMargin=15*mm)
+        styles=getSampleStyleSheet(); styles.add(ParagraphStyle(name="Section",parent=styles["Heading2"],textColor=colors.HexColor("#1F4E78"),spaceBefore=12,spaceAfter=6)); styles.add(ParagraphStyle(name="Small",parent=styles["BodyText"],fontSize=8,leading=10))
+        def styled(rows):
+            wrapped=[[Paragraph(str(cell).replace("&","&amp;").replace("<","&lt;").replace(">","&gt;"),styles["Small"]) for cell in row] for row in rows]
+            return Table(wrapped,repeatRows=1,hAlign="LEFT",style=TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#1F4E78")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),.3,colors.HexColor("#D0D7DE")),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#F5F8FA")]),("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),6),("RIGHTPADDING",(0,0),(-1,-1),6)]))
+        def footer(canvas,doc):
+            canvas.saveState(); canvas.setStrokeColor(colors.HexColor("#D0D7DE")); canvas.line(16*mm,12*mm,194*mm,12*mm); canvas.setFont("Helvetica",8); canvas.setFillColor(colors.HexColor("#667085")); canvas.drawString(16*mm,8*mm,"NEXTGEN AI 4.0 | Confidential analytical report"); canvas.drawRightString(194*mm,8*mm,f"Page {doc.page}"); canvas.restoreState()
+        story=[Paragraph("NEXTGEN AI",styles["Title"]),Paragraph("Decision Intelligence | Final Workflow Report",styles["Heading2"]),Spacer(1,20),Paragraph(f"<b>Project:</b> {project['name']}<br/><b>Dataset:</b> {s['dataset']['name']}<br/><b>Generated:</b> {report_time}<br/><b>Workflow status:</b> {len(s['completed'])} completed stages",styles["BodyText"]),Spacer(1,30),Paragraph("Prepared from persisted workflow outputs only. Unavailable analyses are explicitly identified.",styles["Small"]),PageBreak(),Paragraph("Contents",styles["Heading1"]),Paragraph("Executive summary<br/>Dataset and quality<br/>Exploratory analysis<br/>Feature engineering and task<br/>Model benchmarking and evaluation<br/>Explainability and actions<br/>Technical appendix",styles["BodyText"]),PageBreak()]
+        story.append(Paragraph("Executive summary",styles["Heading2"])); story.append(styled([["Measure","Value"],["Rows",f"{s['dataset'].get('rows',0):,}"],["Columns",str(len(s['dataset'].get('columns',[])))],["Completed stages",str(len(s['completed']))],["Task",str(s.get('results',{}).get('task',{}).get('selection',{}).get('task','—'))]]))
+        prof=s["results"].get("profile",{}); rows_total=max(1,int(s["dataset"].get("rows",0) or 1)); missing=int(prof.get("missing_cells",0) or 0); duplicates=int(prof.get("duplicates",0) or 0); task_cfg=s.get("results",{}).get("task",{}).get("selection",{}); metrics=evaluation.get("metrics",{})
+        def pct(value,denom): return f"{100*value/denom:.2f}%"
+        kpis=[["KPI","Actual value"],["Dataset size",f"{rows_total:,} rows x {len(s['dataset'].get('columns',[])):,} columns"],["Missing values",f"{missing:,} cells ({pct(missing,rows_total*max(1,len(s['dataset'].get('columns',[]))) )})"],["Duplicate records",f"{duplicates:,} ({pct(duplicates,rows_total)})"],["Target variable",str(task_cfg.get("target") or "Not applicable")],["Selected model",str(training.get("selected") or "Not available")],["Held-out test rows",f"{training.get('test_rows'):,}" if isinstance(training.get('test_rows'),int) else "Unavailable"]]
+        for key,value in metrics.items():
+            if isinstance(value,(int,float)): kpis.append([key.replace("_"," ").title(),f"{value:.4f} ({value*100:.2f}%)" if 0<=value<=1 else f"{value:,.4f}"])
+        story.append(Paragraph("Executive KPI dashboard",styles["Heading3"])); story.append(styled(kpis))
+        leakage=training.get("leakage_checks",{}); warnings=leakage.get("warnings",[]) if isinstance(leakage,dict) else []
+        reliability="Review required" if warnings or leakage.get("perfect_score_review") else "No automated warning recorded"
+        story.append(Paragraph(f"<b>Reliability status:</b> {reliability}. This automated screen is not a production-readiness certification. " + ("Potential target-proxy fields require domain review." if warnings else "No target-proxy warning was persisted."),styles["BodyText"]))
+        for section_index,(stage,result) in enumerate(s["results"].items()):
+            if section_index and stage in ("eda","train","evaluate","explain","predict","reports"): story.append(Spacer(1,14))
+            story.append(Paragraph(stage.replace("_"," ").title(),styles["Section"]))
+            if stage=="eda" and result.get("box_summaries"):
+                rows=[["Feature","Min","Q1","Median","Q3","Max"]]+[[c]+[f"{float(v.get(k,0)):,.3f}" for k in ("min","q1","median","q3","max")] for c,v in list(result["box_summaries"].items())[:20]]; story.append(styled(rows))
+                if result.get("histograms"):
+                    chart=Drawing(470,190); bar=VerticalBarChart(); first=next(iter(result["histograms"].values())); bar.data=[tuple(float(x.get("count",0)) for x in first)]; bar.categoryAxis.categoryNames=[str(x.get("label",""))[:12] for x in first]; bar.x=35; bar.y=35; bar.height=125; bar.width=410; bar.valueAxis.valueMin=0; bar.valueAxis.labels.fontSize=7; bar.categoryAxis.labels.fontSize=6; bar.bars[0].fillColor=colors.HexColor("#5B9BD5"); chart.add(bar); story.append(Paragraph("Actual distribution counts (first plotted numeric feature; bin labels are source-derived).",styles["Small"])); story.append(chart)
+            elif stage in ("train","evaluate"):
+                obj=result.get("metrics",result); rows=[["Metric","Value"]]+[[k.replace("_"," ").title(),f"{float(v):.4f}"] for k,v in obj.items() if isinstance(v,(int,float))];
+                if len(rows)>1: story.append(styled(rows))
+                if stage=="train" and result.get("candidates"):
+                    chart=Drawing(470,190); bar=VerticalBarChart(); valid=[x for x in result["candidates"] if isinstance(x.get("validation_score"),(int,float))]; bar.data=[tuple(float(x["validation_score"]) for x in valid)]; bar.categoryAxis.categoryNames=[str(x["model"])[:14] for x in valid]; bar.x=35; bar.y=35; bar.height=125; bar.width=410; bar.valueAxis.labels.fontSize=7; bar.categoryAxis.labels.fontSize=6; bar.bars[0].fillColor=colors.HexColor("#70AD47"); chart.add(bar); story.append(Paragraph("Validation performance by candidate model. Held-out test data is not used for selection.",styles["Small"])); story.append(chart)
+            elif stage=="predict":
+                history=s.get("prediction_history",[]); actual=[]
+                if history:
+                    artifact=active(u,p,s)/"predictions"/(history[-1]["id"]+".json")
+                    if artifact.exists(): actual=json.loads(artifact.read_text()).get("predictions",[])
+                if actual:
+                    cols=list(dict.fromkeys(k for row in actual[:25] for k in row)); story.append(Paragraph("Prediction preview (first 25 records; complete records remain available in CSV/JSON exports).",styles["Small"])); story.append(styled([cols]+[[str(row.get(col,""))[:120] for col in cols] for row in actual[:25]]))
+                else: story.append(Paragraph("No prediction records were persisted for this workflow.",styles["Small"]))
+            else:
+                structured=[]
+                for k,v in result.items():
+                    if k in ("preview","histograms","frequencies","correlations"): continue
+                    if isinstance(v,list) and v and isinstance(v[0],dict):
+                        cols=list(dict.fromkeys(key for row in v[:25] for key in row)); structured.append(Paragraph(k.replace("_"," ").title(),styles["Heading3"])); structured.append(styled([cols]+[[str(row.get(col,""))[:120] for col in cols] for row in v[:25]]))
+                    elif isinstance(v,dict):
+                        pairs=[["Field","Value"]]+[[f"{k}.{a}",str(b)[:200]] for a,b in v.items() if not isinstance(b,(dict,list))]
+                        if len(pairs)>1: structured.append(styled(pairs))
+                    else: structured.append(styled([["Field","Value"],[k,str(v)[:300]]]))
+                story.extend(structured[:10] or [Paragraph("No persisted result is available for this stage.",styles["Small"])])
+        try:
+            doc.build(story,onFirstPage=footer,onLaterPages=footer)
+        except Exception as exc:
+            log.exception("PDF report generation failed")
+            raise HTTPException(500, f"PDF report generation failed: {type(exc).__name__}: {exc}") from exc
+        content=buf.getvalue(); media="application/pdf"
+    elif fmt=="csv":
+        if not s.get("prediction_history"): raise ValueError("No completed prediction results are available for CSV export.")
+        batch=s["prediction_history"][-1]; record=json.loads((active(u,p,s)/"predictions"/(batch["id"]+".json")).read_text())
+        frame=pd.json_normalize(record["predictions"])
+        if record.get("inputs"): frame=pd.concat([pd.DataFrame(record["inputs"]).add_prefix("input."),frame],axis=1)
+        content=safe_frame(frame).to_csv(index=False).encode(); media="text/csv"
+    else: raise KeyError("Unsupported report format.")
+    with lock:
+        current=db.project(u,p)["state"]; current.setdefault("report_history",[]).append({"format":fmt,"generated_at":report_time,"completed_stages":current.get("completed",[])})
+        db.save(u,p,current,"report_generated_"+fmt)
+    return Response(content,media_type=media,headers={"Content-Disposition":f"attachment; filename=nextgen_report.{fmt}"})
+@app.get("/api/projects/{p}/audit")
+def audit(p:str,u=Depends(current)):
+    db.project(u,p)
+    with db.conn() as c: return [dict(r) for r in c.execute("SELECT event,time FROM audit WHERE user_id=? AND project_id=? ORDER BY id",(u,p))]
+app.mount("/static",StaticFiles(directory=BASE/"static"),name="static")
+@app.get("/")
+def home(): return FileResponse(BASE/"static"/"index.html")
