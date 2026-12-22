@@ -68,6 +68,8 @@ def respond_session(u,email):
     return r
 @app.get("/api/health")
 def health(): return {"status":"ok","version":"4.0.0"}
+@app.get("/healthz")
+def healthz(): return {"status":"ok","version":"4.0.0"}
 @app.post("/api/register")
 def register(body:Account,request:Request):
     throttle(request)
