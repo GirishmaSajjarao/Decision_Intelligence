@@ -18,7 +18,7 @@ jobs:
       - name: Compile backend
         run: python -m py_compile nextgen/*.py
       - name: Run tests
-        run: pytest -q
+        run: python -m pytest -q
 
   browser:
     runs-on: ubuntu-latest
