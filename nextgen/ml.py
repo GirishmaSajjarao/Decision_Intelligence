@@ -85,19 +85,25 @@ def split(df,config):
     tr,hold=train_test_split(idx,test_size=.4,random_state=seed,stratify=strat)
     va,te=train_test_split(hold,test_size=.5,random_state=seed+1,stratify=y.iloc[hold] if strat is not None else None)
     return tr,va,te
-def supervised(df,cfg,plan):
+def supervised(df,cfg,plan,progress=None):
     task=cfg["task"]; schema=plan["schema"]; X=df[list(schema)]; y=df[cfg["target"]]
     if len(df)<30: raise ValueError("Supervised training requires at least 30 cleaned rows.")
     if task=="classification":
         y=y.astype(str)
         if y.nunique()<2 or y.value_counts().min()<5: raise ValueError("Need at least two classes and five rows per class.")
-        models={"Most frequent baseline":DummyClassifier(strategy="most_frequent"),"Logistic regression":LogisticRegression(max_iter=500),"Decision tree":DecisionTreeClassifier(max_depth=7,random_state=42),"Random forest":RandomForestClassifier(n_estimators=80,max_depth=14,n_jobs=1,random_state=42),"Extra trees":ExtraTreesClassifier(n_estimators=80,max_depth=14,n_jobs=1,random_state=42)}
-        models["Gradient boosting"]=GradientBoostingClassifier(random_state=42)
+        models={"Most frequent baseline":DummyClassifier(strategy="most_frequent"),"Logistic regression":LogisticRegression(max_iter=500),"Decision tree":DecisionTreeClassifier(max_depth=7,random_state=42),"Random forest":RandomForestClassifier(n_estimators=80,max_depth=14,n_jobs=1,random_state=42),"Extra trees":ExtraTreesClassifier(n_estimators=80,max_depth=14,n_jobs=1,random_state=42),"Gradient boosting":GradientBoostingClassifier(random_state=42)}
     else:
         y=pd.to_numeric(y,errors="coerce")
         if y.isna().any() or not np.isfinite(y).all(): raise ValueError("Regression target must be finite numeric.")
-        models={"Mean baseline":DummyRegressor(),"Ridge":Ridge(alpha=1),"Decision tree":DecisionTreeRegressor(max_depth=7,random_state=42),"Random forest":RandomForestRegressor(n_estimators=80,max_depth=14,n_jobs=1,random_state=42),"Extra trees":ExtraTreesRegressor(n_estimators=80,max_depth=14,n_jobs=1,random_state=42)}
-        models["Gradient boosting"]=GradientBoostingRegressor(random_state=42)
+        models={"Mean baseline":DummyRegressor(),"Ridge":Ridge(alpha=1),"Decision tree":DecisionTreeRegressor(max_depth=7,random_state=42),"Random forest":RandomForestRegressor(n_estimators=80,max_depth=14,n_jobs=1,random_state=42),"Extra trees":ExtraTreesRegressor(n_estimators=80,max_depth=14,n_jobs=1,random_state=42),"Gradient boosting":GradientBoostingRegressor(random_state=42)}
+    mode=cfg.get("training_mode","balanced")
+    if mode not in ("quick","balanced","advanced"): raise ValueError("Training mode must be quick, balanced, or advanced.")
+    if mode=="quick":
+        keep={"Most frequent baseline","Mean baseline","Logistic regression","Ridge","Decision tree"}
+        models={k:v for k,v in models.items() if k in keep}
+    elif mode=="advanced":
+        for k,v in list(models.items()):
+            if hasattr(v,"n_estimators"): v.set_params(n_estimators=120)
     choice=cfg.get("model_choice","auto")
     if choice!="auto":
         if choice not in models: raise ValueError(f"Model {choice} is unavailable for {task}.")
@@ -110,6 +116,8 @@ def supervised(df,cfg,plan):
         if any(missing): raise ValueError("Each train, validation and test split must contain every class; add data or adjust the split/group column.")
     metric=cfg["metric"]; lower=metric in ("mae","rmse")
     scores=[]; fitted={}
+    total=len(models)
+    if progress: progress(0,total,None,[])
     for name,est in models.items():
         start=time.perf_counter()
         m=Pipeline([("preprocess",processor(schema)),("estimator",est)])
@@ -120,6 +128,7 @@ def supervised(df,cfg,plan):
             scores.append({"model":name,"validation_score":score,"seconds":round(time.perf_counter()-start,3),"configuration":str(est)})
             fitted[name]=m
         except Exception as exc: scores.append({"model":name,"error":str(exc),"seconds":round(time.perf_counter()-start,3)})
+        if progress: progress(len(scores),total,name,scores)
     valid=[r for r in scores if "validation_score" in r]
     if not valid: raise ValueError("All model candidates failed: "+str(scores))
     best=(min if lower else max)(valid,key=lambda r:r["validation_score"])
@@ -223,10 +232,10 @@ def unsupervised(df,cfg,plan):
         ev={"heldout_alerts":int((labels==-1).sum()),"heldout_alert_rate":float((labels==-1).mean()),"score_summary":pd.Series(m.decision_function(t)).describe().to_dict()}
         reason="Selected by alert-set Jaccard stability across two training subsets; no labeled anomaly accuracy; ties and zero stability imply weak evidence."
     return {"model":Pipeline([("preprocess",pre),("estimator",m)]),"task":task,"config":cfg,"schema":schema,"training":plain({"candidates":scores,"selected":best["model"],"metric":"silhouette" if task=="clustering" else "alert_stability","validation_score":best["validation_score"],"train_rows":len(tr),"validation_rows":len(va),"test_rows":len(te),"reason":reason}),"evaluation":plain(dict(ev,test_rows=len(te))),"explanation":{"method":"Cluster labels or anomaly scores are statistical patterns, not causal conclusions; human validation needed."}}
-def train(df,cfg,plan):
+def train(df,cfg,plan,progress=None):
     if cfg["task"]=="forecasting": return forecast_run(df,cfg)
     if cfg["task"] in ("clustering","anomaly"): return unsupervised(df,cfg,plan)
-    return supervised(df,cfg,plan)
+    return supervised(df,cfg,plan,progress)
 def predict(bundle,records=None,horizon=5):
     m=bundle["model"]; task=bundle["task"]
     if task=="forecasting":

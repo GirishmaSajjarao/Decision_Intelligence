@@ -180,20 +180,27 @@ def config(df,body):
     excl=body.get("exclude",[])
     if not isinstance(excl,list) or any(c not in df.columns for c in excl): raise ValueError("Invalid excluded columns.")
     return {"task":task,"target":target,"date":date,"group":group,"metric":m,"exclude":excl}
-def train_job(u,p,version):
+def train_job(u,p,version,job_id):
     try:
-        s=db.project(u,p)["state"]; b=ml.train(cleaned(u,p,s),s["results"]["task"]["selection"],s["results"]["features"])
+        started=time.monotonic()
+        def progress(done,total,current,scores):
+            with lock:
+                s=db.project(u,p)["state"]
+                if s.get("job",{}).get("id")!=job_id: return
+                s["job"].update({"status":"running","current_model":current,"completed_models":done,"total_models":total,"elapsed_seconds":round(time.monotonic()-started,1),"leaderboard":scores,"heartbeat":utc()})
+                db.save(u,p,s,"training_progress")
+        s=db.project(u,p)["state"]; b=ml.train(cleaned(u,p,s),s["results"]["task"]["selection"],s["results"]["features"],progress)
         with lock:
             s=db.project(u,p)["state"]
             if s["dataset"]["id"]!=version: return
             d=active(u,p,s); tmp=d/"model.tmp"; joblib.dump(b,tmp); tmp.replace(d/"model.joblib")
             model={"id":db.uid(),"dataset_id":version,"trained_at":utc(),"selected":b["training"]["selected"],"metric":b["training"]["metric"],"validation_score":b["training"]["validation_score"]}
             s["models"].append(model); s["active_model"]=model; db.finish(s,"train",b["training"]|{"model_version":model["id"]})
-            s["job"]={"status":"done"}; db.save(u,p,s,"model_trained")
+            s["job"]={"status":"done","id":job_id,"completed_models":len(b["training"].get("candidates",[])),"total_models":len(b["training"].get("candidates",[])),"elapsed_seconds":round(time.monotonic()-started,1)}; db.save(u,p,s,"model_trained")
     except Exception as e:
         log.exception("Training failed")
         with lock:
-            s=db.project(u,p)["state"]; s["job"]={"status":"error","detail":str(e)}; db.save(u,p,s,"training_failed")
+            s=db.project(u,p)["state"]; s["job"]={"status":"error","detail":str(e),"id":job_id}; db.save(u,p,s,"training_failed")
 def records_to_json(X): return data.plain(X.replace({np.nan:None}).to_dict("records"))
 def predict_and_save(u,p,s,body):
     b=bundle(u,p,s); records=body.get("records"); horizon=int(body.get("horizon",5))
@@ -262,8 +269,11 @@ def run_stage(p:str,stage:str,body:dict,u=Depends(current)):
         elif stage=="eda": r=data.eda(cleaned(u,p,s),s["results"]["task"]["selection"])
         elif stage=="features": r=ml.feature_plan(cleaned(u,p,s),s["results"]["task"]["selection"])
         elif stage=="train":
-            s["job"]={"status":"running","started_at":utc()}; db.save(u,p,s,"training_queued")
-            pool.submit(train_job,u,p,s["dataset"]["id"]); return db.project(u,p)
+            job_id=db.uid(); mode=(body or {}).get("training_mode","balanced")
+            if mode not in ("quick","balanced","advanced"): raise ValueError("Training mode must be quick, balanced, or advanced.")
+            s["results"].setdefault("task",{}).setdefault("selection",{})["training_mode"]=mode
+            s["job"]={"status":"running","id":job_id,"started_at":utc(),"completed_models":0,"total_models":0,"current_model":None,"leaderboard":[]}; db.save(u,p,s,"training_queued")
+            pool.submit(train_job,u,p,s["dataset"]["id"],job_id); return db.project(u,p)
         elif stage=="evaluate": r=bundle(u,p,s)["evaluation"]
         elif stage=="explain": r=bundle(u,p,s)["explanation"]
         elif stage=="predict": r=predict_and_save(u,p,s,body)
@@ -290,12 +300,15 @@ def rerun_evaluation(p:str,body:dict=None,u=Depends(current)):
         choice=(body or {}).get("model","auto")
         allowed={"auto","Logistic regression","Decision tree","Random forest","Extra trees","Gradient boosting"}
         if choice not in allowed: raise ValueError("Unsupported model selection.")
+        mode=(body or {}).get("training_mode","balanced")
+        if mode not in ("quick","balanced","advanced"): raise ValueError("Training mode must be quick, balanced, or advanced.")
         keep=[x for x in s["completed"] if x in ("profile","task")]
         s["completed"]=keep
         for key in ("clean","eda","features","train","evaluate","explain","predict","decisions","review","monitor","reports"):
             s["results"].pop(key,None)
         s["results"]["task"]["selection"]["random_state"]=secrets.randbelow(2_000_000_000)+1
         s["results"]["task"]["selection"]["model_choice"]=choice
+        s["results"]["task"]["selection"]["training_mode"]=mode
         s["job"]={"status":"idle"}
         db.save(u,p,s,"evaluation_rerun_requested")
         return db.project(u,p)
