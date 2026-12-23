@@ -264,8 +264,19 @@ async def image_predict_batch(p:str,files:list[UploadFile]=File(...),u=Depends(c
     artifact=db.folder(u,p,state["image_dataset"]["id"])/meta["artifact"]; results=[]
     for file in files:
         raw=await file.read(10*1024*1024+1)
-        try: results.append({"file":file.filename,**_predict_image(raw,meta,artifact)})
-        except ValueError as e: results.append({"file":file.filename,"error":str(e)})
+        candidates=[(file.filename,raw)]
+        if (file.filename or "").lower().endswith(".zip"):
+            if len(raw)>250*1024*1024: raise ValueError("Prediction archive exceeds 250 MB.")
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                    members=[x for x in z.infolist() if not x.is_dir() and Path(x.filename).suffix.lower() in modalities.IMAGE_EXTENSIONS]
+                    if len(members)>100: raise ValueError("Prediction archive exceeds 100 images.")
+                    if sum(x.file_size for x in members)>500*1024*1024: raise ValueError("Prediction archive expands beyond 500 MB.")
+                    candidates=[(x.filename,z.read(x)) for x in members]
+            except zipfile.BadZipFile: candidates=[(file.filename,raw)]
+        for name,content in candidates:
+            try: results.append({"file":name,**_predict_image(content,meta,artifact)})
+            except ValueError as e: results.append({"file":name,"error":str(e)})
     batch={"id":db.uid(),"timestamp":utc(),"rows":len(results),"results":results}; state.setdefault("image_prediction_history",[]).append(batch); db.save(u,p,state,"image_batch_prediction"); return batch
 
 @app.get("/api/projects/{p}/image-prediction-history")
@@ -284,6 +295,23 @@ def image_predictions_csv(p:str,batch:str,u=Depends(current)):
     out=io.StringIO(); out.write("file,prediction,probability,inference_seconds,error\n")
     for x in rows["results"]: out.write(",".join(str(x.get(k,"")) for k in ("file","prediction","probability","inference_seconds","error"))+"\n")
     return Response(out.getvalue(),media_type="text/csv",headers={"Content-Disposition":f"attachment; filename=image_predictions_{batch}.csv"})
+
+@app.get("/api/projects/{p}/image-predictions/{batch}/xlsx")
+def image_predictions_xlsx(p:str,batch:str,u=Depends(current)):
+    rows=next((x for x in db.project(u,p)["state"].get("image_prediction_history",[]) if x["id"]==batch),None)
+    if not rows: raise ValueError("Prediction batch not found.")
+    import openpyxl
+    out=io.BytesIO(); wb=openpyxl.Workbook(); ws=wb.active; ws.title="Predictions"; ws.append(["file","prediction","probability","inference_seconds","error"])
+    for x in rows["results"]: ws.append([x.get(k) for k in ("file","prediction","probability","inference_seconds","error")])
+    wb.save(out); return Response(out.getvalue(),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename=image_predictions_{batch}.xlsx"})
+
+@app.post("/api/projects/{p}/image-gradcam")
+async def image_gradcam(p:str,file:UploadFile=File(...),u=Depends(current)):
+    state=db.project(u,p)["state"]; meta=state.get("image_model")
+    if not meta: raise ValueError("Complete image training before Grad-CAM.")
+    raw=await file.read(10*1024*1024+1); from .torch_vision import gradcam
+    result=gradcam(raw,meta["labels"],db.folder(u,p,state["image_dataset"]["id"])/meta["artifact"])
+    return Response(result["heatmap_png"],media_type="image/png",headers={"X-Grad-CAM-Class":result["class"],"X-Grad-CAM-Method":result["method"]})
 
 @app.post("/api/projects/{p}/image-cancel")
 def image_cancel(p:str,u=Depends(current)):

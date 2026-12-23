@@ -28,3 +28,10 @@ def test_image_upload_persists_profile_and_is_owned():
     batch=c.post(f"/api/projects/{p}/image-predict-batch",files=[("files",("a.png",sample.getvalue(),"image/png")),("files",("b.png",a.getvalue(),"image/png"))])
     assert batch.status_code==200 and batch.json()["rows"]==2
     bid=batch.json()["id"]; assert c.get(f"/api/projects/{p}/image-predictions/{bid}/csv").status_code==200
+    assert c.get(f"/api/projects/{p}/image-predictions/{bid}/xlsx").status_code==200
+    z=io.BytesIO()
+    with zipfile.ZipFile(z,"w") as archive: archive.writestr("query.png",sample.getvalue()); archive.writestr("bad.png",b"corrupt")
+    zipped=c.post(f"/api/projects/{p}/image-predict-batch",files={"files":("batch.zip",z.getvalue(),"application/zip")})
+    assert zipped.status_code==200 and zipped.json()["rows"]==2
+    cam=c.post(f"/api/projects/{p}/image-gradcam",files={"file":("query.png",sample.getvalue(),"image/png")})
+    assert cam.status_code==200 and cam.headers["content-type"]=="image/png" and len(cam.content)>100

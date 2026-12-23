@@ -10,6 +10,21 @@ def custom_cnn(num_classes):
     import torch.nn as nn
     return nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),nn.Conv2d(16,32,3,padding=1),nn.ReLU(),nn.AdaptiveAvgPool2d((1,1)),nn.Flatten(),nn.Linear(32,num_classes))
 
+def gradcam(raw, labels, artifact, class_index=None):
+    import torch
+    from PIL import Image, ImageEnhance
+    model=custom_cnn(len(labels)); state=torch.load(artifact,map_location="cpu",weights_only=True); model.load_state_dict(state["state_dict"]); model.eval()
+    with Image.open(io.BytesIO(raw)) as im: original=im.convert("RGB").resize((32,32)); arr=np.asarray(original,dtype=np.float32).transpose(2,0,1)/255
+    x=torch.tensor(arr[None],requires_grad=True); activations=[]; gradients=[]
+    layer=model[3]
+    layer.register_forward_hook(lambda _,__,out: activations.append(out))
+    layer.register_full_backward_hook(lambda _,gin,gout: gradients.append(gout[0]))
+    logits=model(x); idx=int(logits.argmax(1).item()) if class_index is None else int(class_index); model.zero_grad(); logits[0,idx].backward()
+    weights=gradients[0][0].mean(dim=(1,2)); cam=torch.relu((weights[:,None,None]*activations[0][0]).sum(0)); cam=(cam-cam.min())/(cam.max()-cam.min()+1e-8); heat=(cam.detach().numpy()*255).astype(np.uint8)
+    heat_img=Image.fromarray(heat).resize(original.size); overlay=Image.blend(original,Image.merge("RGB",(heat_img,Image.new("L",heat_img.size,0),Image.new("L",heat_img.size,0))),.45)
+    out=io.BytesIO(); overlay.save(out,format="PNG")
+    return {"class":labels[idx],"class_index":idx,"heatmap_png":out.getvalue(),"width":original.width,"height":original.height,"method":"Grad-CAM from the final convolutional layer; association is not proof of causality."}
+
 def train_custom_cnn(raw, epochs=2, size=32, progress=None, seed=42):
     try:
         import torch
