@@ -1,0 +1,5 @@
+# Optional V5 vision acceleration. The tested CPU fallback requires only the
+# base requirements plus Pillow. Install these only when transfer learning is
+# intentionally enabled in a compatible environment.
+torch>=2.2,<3
+torchvision>=0.17,<1
