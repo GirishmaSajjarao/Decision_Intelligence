@@ -1,4 +1,4 @@
-# NEXTGEN AI 4.0
+# DecisionFlow AI 4.0
 **Local-first, dataset-driven decision intelligence — clean rebuild**
 
 > **Stable release v4.0.0.** The verified release commit is `820580c49ae7e3b36877c3006e77c8a4af1159fa`. The live deployment is [nextgen-ai-nba.onrender.com](https://nextgen-ai-nba.onrender.com), with `/healthz` returning HTTP 200. See [FINAL_VALIDATION_REPORT.md](FINAL_VALIDATION_REPORT.md) for the authoritative validation record and limitations.
