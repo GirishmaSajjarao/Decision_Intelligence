@@ -3,6 +3,7 @@ import io, time, zipfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix, classification_report
 from .modalities import IMAGE_EXTENSIONS
 
 def train_custom_cnn(raw, epochs=2, size=32, progress=None, seed=42):
@@ -33,5 +34,6 @@ def train_custom_cnn(raw, epochs=2, size=32, progress=None, seed=42):
             val=model(x[va]); val_loss=float(loss_fn(val,target[va])); val_acc=float((val.argmax(1)==target[va]).float().mean())
         rec={"epoch":epoch,"epochs":epochs,"train_loss":float(loss.detach()),"validation_loss":val_loss,"validation_accuracy":val_acc,"elapsed_seconds":time.perf_counter()-started}; history.append(rec)
         if progress: progress(rec)
-    with torch.no_grad(): test_pred=model(x[te]).argmax(1); test_acc=float((test_pred==target[te]).float().mean())
-    return {"model":model,"labels":labels,"history":history,"train_rows":len(tr),"validation_rows":len(va),"test_rows":len(te),"test_metrics":{"accuracy":test_acc},"backend":"PyTorch CPU custom CNN","pretrained":False,"device":"cuda" if torch.cuda.is_available() else "cpu"}
+    with torch.no_grad(): test_pred=model(x[te]).argmax(1).numpy(); truth=target[te].numpy()
+    metrics={"accuracy":accuracy_score(truth,test_pred),"precision_weighted":precision_score(truth,test_pred,average="weighted",zero_division=0),"recall_weighted":recall_score(truth,test_pred,average="weighted",zero_division=0),"f1_weighted":f1_score(truth,test_pred,average="weighted",zero_division=0),"precision_macro":precision_score(truth,test_pred,average="macro",zero_division=0),"recall_macro":recall_score(truth,test_pred,average="macro",zero_division=0),"f1_macro":f1_score(truth,test_pred,average="macro",zero_division=0)}
+    return {"model":model,"labels":labels,"history":history,"train_rows":len(tr),"validation_rows":len(va),"test_rows":len(te),"test_metrics":metrics,"confusion_matrix":confusion_matrix(truth,test_pred).tolist(),"classification_report":classification_report(truth,test_pred,target_names=labels,output_dict=True,zero_division=0),"backend":"PyTorch CPU custom CNN","pretrained":False,"device":"cuda" if torch.cuda.is_available() else "cpu"}

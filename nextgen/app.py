@@ -206,7 +206,7 @@ def image_train_job(u,p,job_id,version,mode,epochs):
         with lock:
             state=db.project(u,p)["state"]; d=db.folder(u,p,version); import torch
             torch.save({"state_dict":result["model"].state_dict(),"labels":result["labels"],"feature_size":[32,32,3]},d/"image_model.pt")
-            state["image_model"]={"id":db.uid(),"artifact":"image_model.pt","trained_at":utc(),"metrics":result["history"][-1],"test_metrics":result.get("test_metrics",{}),"train_rows":result["train_rows"],"validation_rows":result["validation_rows"],"test_rows":result.get("test_rows",0),"labels":result["labels"],"backend":result["backend"]}
+            state["image_model"]={"id":db.uid(),"artifact":"image_model.pt","trained_at":utc(),"metrics":result["history"][-1],"test_metrics":result.get("test_metrics",{}),"confusion_matrix":result.get("confusion_matrix"),"classification_report":result.get("classification_report"),"history":result.get("history",[]),"train_rows":result["train_rows"],"validation_rows":result["validation_rows"],"test_rows":result.get("test_rows",0),"labels":result["labels"],"backend":result["backend"]}
             state["image_job"]={"id":job_id,"status":"done","epoch":epochs,"total_epochs":epochs,"elapsed_seconds":round(time.monotonic()-started,2),"history":result["history"]}; db.save(u,p,state,"image_training_completed")
     except Exception as e:
         with lock:
@@ -227,6 +227,12 @@ def image_train(p:str,body:dict=None,u=Depends(current)):
 @app.get("/api/projects/{p}/image-train-status")
 def image_train_status(p:str,u=Depends(current)):
     return {"job":db.project(u,p)["state"].get("image_job",{"status":"idle"}),"model":db.project(u,p)["state"].get("image_model")}
+
+@app.get("/api/projects/{p}/image-evaluation")
+def image_evaluation(p:str,u=Depends(current)):
+    model=db.project(u,p)["state"].get("image_model")
+    if not model: raise ValueError("Complete image training before evaluation.")
+    return {"metrics":model.get("test_metrics",{}),"confusion_matrix":model.get("confusion_matrix"),"classification_report":model.get("classification_report"),"history":model.get("history",[]),"partitions":{"train":model.get("train_rows"),"validation":model.get("validation_rows"),"test":model.get("test_rows")},"model":model.get("backend"),"note":"Metrics are from the independent held-out test partition; it was not used for model selection."}
 
 @app.post("/api/projects/{p}/image-cancel")
 def image_cancel(p:str,u=Depends(current)):
