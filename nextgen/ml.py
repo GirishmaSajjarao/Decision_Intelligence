@@ -130,8 +130,10 @@ def supervised(df,cfg,plan,progress=None):
     # report and makes Quick usable on production-sized files.
     fit_idx=tr
     cap=None
-    if mode=="quick": cap=min(len(tr),50000)
+    if cfg.get("full_training") is True: cap=None
+    elif mode=="quick": cap=min(len(tr),50000)
     elif mode=="balanced" and len(df)>100000: cap=min(len(tr),100000)
+    elif mode=="advanced" and len(df)>100000: cap=max(1,int(len(tr)*.6))
     if cap and len(tr)>cap:
         rng=np.random.default_rng(int(cfg.get("random_state",42)))
         fit_idx=np.sort(rng.choice(tr,size=cap,replace=False))
@@ -184,6 +186,7 @@ def supervised(df,cfg,plan,progress=None):
     fp=pd.util.hash_pandas_object(df, index=False)
     overlap=int(fp.iloc[tr].isin(set(fp.iloc[va].tolist())|set(fp.iloc[te].tolist())).sum())
     report={"candidates":scores,"selected":best["model"],"metric":metric,"validation_score":best["validation_score"],"train_rows":len(tr),"fit_rows":len(fit_idx),"validation_rows":len(va),"test_rows":len(te),"training_sampled":len(fit_idx)<len(tr),"reason":"Best validation score; held-out test not used for selection.","split":"Duplicate-group-aware stratified random" if fp.nunique()<len(fp) else "Group-aware" if cfg.get("group") else "Stratified random" if task=="classification" else "Random", "leakage_checks":{"target_excluded":cfg["target"] not in schema,"duplicate_fingerprint_overlap":overlap,"warnings":feature_warnings,"perfect_score_review":task=="classification" and bool(all(abs(float(v)-1.0)<1e-12 for v in ev["metrics"].values()))}, "limitations":"Preprocessing is fit inside each candidate pipeline using training rows only. Large-data modes may sample only the fitting partition; validation and test remain independent and full-size. Target-proxy warnings require domain review; statistical correlation is not proof of leakage."}
+    report.update({"fit_percentage":round(100*len(fit_idx)/len(tr),2),"full_training":bool(cfg.get("full_training") is True)})
     return {"model":model,"task":task,"schema":schema,"config":cfg,"training":plain(report),"evaluation":plain(ev),"explanation":plain(explain)}
 def forecast_run(df,cfg):
     target,date=cfg["target"],cfg["date"]
