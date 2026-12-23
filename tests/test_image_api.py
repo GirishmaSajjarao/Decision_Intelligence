@@ -21,3 +21,6 @@ def test_image_upload_persists_profile_and_is_owned():
         if status["status"] in ("done","error","timeout","cancelled"): break
         time.sleep(.5)
     assert status["status"]=="done" and c.get(f"/api/projects/{p}/image-train-status").json()["model"]
+    sample=io.BytesIO(); Image.new("RGB",(16,16),(255,0,0)).save(sample,format="PNG")
+    predicted=c.post(f"/api/projects/{p}/image-predict",files={"file":("query.png",sample.getvalue(),"image/png")})
+    assert predicted.status_code==200 and predicted.json()["prediction"] in ("cats","dogs") and predicted.json()["inference_seconds"]>=0

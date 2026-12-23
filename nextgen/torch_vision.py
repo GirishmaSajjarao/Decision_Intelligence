@@ -6,6 +6,10 @@ from PIL import Image
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix, classification_report
 from .modalities import IMAGE_EXTENSIONS
 
+def custom_cnn(num_classes):
+    import torch.nn as nn
+    return nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),nn.Conv2d(16,32,3,padding=1),nn.ReLU(),nn.AdaptiveAvgPool2d((1,1)),nn.Flatten(),nn.Linear(32,num_classes))
+
 def train_custom_cnn(raw, epochs=2, size=32, progress=None, seed=42):
     try:
         import torch
@@ -22,11 +26,7 @@ def train_custom_cnn(raw, epochs=2, size=32, progress=None, seed=42):
             X.append(a); y.append(lookup[Path(item.filename).parts[0]])
     if len(labels)<2 or len(X)<10: raise ValueError("CNN training requires at least 10 images in two class folders.")
     x=torch.tensor(np.stack(X)); target=torch.tensor(y,dtype=torch.long); perm=torch.randperm(len(target)); a=max(2,int(len(target)*.7)); b=max(a+1,int(len(target)*.85)); tr,va,te=perm[:a],perm[a:b],perm[b:]
-    class Net(nn.Module):
-        def __init__(self):
-            super().__init__(); self.net=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),nn.Conv2d(16,32,3,padding=1),nn.ReLU(),nn.AdaptiveAvgPool2d((1,1))); self.head=nn.Linear(32,len(labels))
-        def forward(self,z): return self.head(self.net(z).flatten(1))
-    model=Net(); opt=torch.optim.Adam(model.parameters(),lr=.001); loss_fn=nn.CrossEntropyLoss(); started=time.perf_counter(); history=[]
+    model=custom_cnn(len(labels)); opt=torch.optim.Adam(model.parameters(),lr=.001); loss_fn=nn.CrossEntropyLoss(); started=time.perf_counter(); history=[]
     for epoch in range(1,epochs+1):
         model.train(); opt.zero_grad(); out=model(x[tr]); loss=loss_fn(out,target[tr]); loss.backward(); opt.step()
         model.eval();

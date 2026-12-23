@@ -234,6 +234,40 @@ def image_evaluation(p:str,u=Depends(current)):
     if not model: raise ValueError("Complete image training before evaluation.")
     return {"metrics":model.get("test_metrics",{}),"confusion_matrix":model.get("confusion_matrix"),"classification_report":model.get("classification_report"),"history":model.get("history",[]),"partitions":{"train":model.get("train_rows"),"validation":model.get("validation_rows"),"test":model.get("test_rows")},"model":model.get("backend"),"note":"Metrics are from the independent held-out test partition; it was not used for model selection."}
 
+def _predict_image(raw,model_meta,artifact):
+    import torch
+    from PIL import Image,UnidentifiedImageError
+    from .torch_vision import custom_cnn
+    try:
+        with Image.open(io.BytesIO(raw)) as im: im.verify()
+        with Image.open(io.BytesIO(raw)) as im: arr=np.asarray(im.convert("RGB").resize((32,32)),dtype=np.float32).transpose(2,0,1)/255
+    except (UnidentifiedImageError,OSError,ValueError) as e: raise ValueError("Unsupported or corrupted image.") from e
+    model=custom_cnn(len(model_meta["labels"])); state=torch.load(artifact,map_location="cpu",weights_only=True); model.load_state_dict(state["state_dict"]); model.eval(); started=time.perf_counter()
+    with torch.no_grad(): probs=torch.softmax(model(torch.tensor(arr[None])),dim=1)[0].numpy()
+    order=np.argsort(-probs); results=[{"class":model_meta["labels"][int(i)],"probability":float(probs[i])} for i in order]
+    return {"prediction":results[0]["class"],"probability":results[0]["probability"],"top_k":results,"inference_seconds":time.perf_counter()-started}
+
+@app.post("/api/projects/{p}/image-predict")
+async def image_predict(p:str,file:UploadFile=File(...),u=Depends(current)):
+    state=db.project(u,p)["state"]; meta=state.get("image_model")
+    if not meta: raise ValueError("Complete image training before prediction.")
+    raw=await file.read(10*1024*1024+1)
+    if len(raw)>10*1024*1024: raise ValueError("Image exceeds the 10 MB prediction limit.")
+    result=_predict_image(raw,meta,db.folder(u,p,state["image_dataset"]["id"])/meta["artifact"]); result.update({"file":file.filename,"timestamp":utc()})
+    state.setdefault("image_predictions",[]).append(result); db.save(u,p,state,"image_prediction"); return result
+
+@app.post("/api/projects/{p}/image-predict-batch")
+async def image_predict_batch(p:str,files:list[UploadFile]=File(...),u=Depends(current)):
+    state=db.project(u,p)["state"]; meta=state.get("image_model")
+    if not meta: raise ValueError("Complete image training before prediction.")
+    if len(files)>100: raise ValueError("Batch prediction is limited to 100 images.")
+    artifact=db.folder(u,p,state["image_dataset"]["id"])/meta["artifact"]; results=[]
+    for file in files:
+        raw=await file.read(10*1024*1024+1)
+        try: results.append({"file":file.filename,**_predict_image(raw,meta,artifact)})
+        except ValueError as e: results.append({"file":file.filename,"error":str(e)})
+    state.setdefault("image_prediction_history",[]).append({"timestamp":utc(),"rows":len(results),"results":results}); db.save(u,p,state,"image_batch_prediction"); return {"results":results}
+
 @app.post("/api/projects/{p}/image-cancel")
 def image_cancel(p:str,u=Depends(current)):
     with lock:
