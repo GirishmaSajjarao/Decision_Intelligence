@@ -206,7 +206,7 @@ def image_train_job(u,p,job_id,version,mode,epochs):
         with lock:
             state=db.project(u,p)["state"]; d=db.folder(u,p,version); import torch
             torch.save({"state_dict":result["model"].state_dict(),"labels":result["labels"],"feature_size":[32,32,3]},d/"image_model.pt")
-            state["image_model"]={"id":db.uid(),"artifact":"image_model.pt","trained_at":utc(),"metrics":result["history"][-1],"labels":result["labels"],"backend":result["backend"]}
+            state["image_model"]={"id":db.uid(),"artifact":"image_model.pt","trained_at":utc(),"metrics":result["history"][-1],"test_metrics":result.get("test_metrics",{}),"train_rows":result["train_rows"],"validation_rows":result["validation_rows"],"test_rows":result.get("test_rows",0),"labels":result["labels"],"backend":result["backend"]}
             state["image_job"]={"id":job_id,"status":"done","epoch":epochs,"total_epochs":epochs,"elapsed_seconds":round(time.monotonic()-started,2),"history":result["history"]}; db.save(u,p,state,"image_training_completed")
     except Exception as e:
         with lock:
