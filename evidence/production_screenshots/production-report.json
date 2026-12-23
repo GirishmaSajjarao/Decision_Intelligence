@@ -1,0 +1,1114 @@
+{
+  "report_metadata": {
+    "title": "NEXTGEN AI 4.0 Decision Intelligence Report",
+    "project": "Production validation",
+    "generated_at": "2026-12-23T06:45:41.759461+00:00",
+    "completed_stages": [
+      "profile",
+      "task",
+      "clean",
+      "eda",
+      "features",
+      "train",
+      "evaluate",
+      "explain",
+      "predict",
+      "decisions",
+      "review",
+      "monitor",
+      "reports"
+    ]
+  },
+  "executive_summary": {
+    "dataset_name": "demo_classification.csv",
+    "rows": 240,
+    "columns": 5,
+    "task": "classification",
+    "selected_model": "Logistic regression",
+    "evaluation_metrics": {
+      "accuracy": 0.8333333333333334,
+      "f1": 0.8342151675485008,
+      "precision": 0.8379953379953379,
+      "recall": 0.8333333333333334,
+      "roc_auc": 0.9303571428571428
+    }
+  },
+  "dataset": {
+    "id": "11e97db98cea90f7f5cd7a302843e67e",
+    "name": "demo_classification.csv",
+    "rows": 240,
+    "columns": [
+      "age",
+      "monthly_usage",
+      "tenure_months",
+      "plan",
+      "churn"
+    ],
+    "size_bytes": 4886,
+    "uploaded_at": "2026-12-23T06:44:58.538089+00:00"
+  },
+  "results": {
+    "profile": {
+      "rows": 240,
+      "columns": 5,
+      "rows_scanned": 240,
+      "rows_sampled": 0,
+      "duplicates": 0,
+      "missing_cells": 0,
+      "memory_bytes": 30963,
+      "schema": [
+        {
+          "column": "age",
+          "type": "numeric",
+          "missing": 0,
+          "unique": 51,
+          "memory_bytes": 1920,
+          "min": 18,
+          "max": 69,
+          "mean": 44.041666666666664,
+          "median": 43.5,
+          "outliers_iqr": 0
+        },
+        {
+          "column": "monthly_usage",
+          "type": "numeric",
+          "missing": 0,
+          "unique": 238,
+          "memory_bytes": 1920,
+          "min": 11.5,
+          "max": 93.71,
+          "mean": 50.393791666666665,
+          "median": 50.230000000000004,
+          "outliers_iqr": 2
+        },
+        {
+          "column": "tenure_months",
+          "type": "numeric",
+          "missing": 0,
+          "unique": 58,
+          "memory_bytes": 1920,
+          "min": 1,
+          "max": 59,
+          "mean": 29.3,
+          "median": 29.0,
+          "outliers_iqr": 0
+        },
+        {
+          "column": "plan",
+          "type": "categorical",
+          "missing": 0,
+          "unique": 3,
+          "memory_bytes": 12729
+        },
+        {
+          "column": "churn",
+          "type": "categorical",
+          "missing": 0,
+          "unique": 2,
+          "memory_bytes": 12342
+        }
+      ],
+      "column_roles": [
+        {
+          "column": "age",
+          "role": "continuous_numerical",
+          "confidence": 0.75,
+          "reason": "inferred from dtype numeric and cardinality 51",
+          "included_by_default": true
+        },
+        {
+          "column": "monthly_usage",
+          "role": "continuous_numerical",
+          "confidence": 0.75,
+          "reason": "uniqueness ratio 99.2%",
+          "included_by_default": true
+        },
+        {
+          "column": "tenure_months",
+          "role": "continuous_numerical",
+          "confidence": 0.75,
+          "reason": "inferred from dtype numeric and cardinality 58",
+          "included_by_default": true
+        },
+        {
+          "column": "plan",
+          "role": "categorical",
+          "confidence": 0.75,
+          "reason": "inferred from dtype categorical and cardinality 3",
+          "included_by_default": true
+        },
+        {
+          "column": "churn",
+          "role": "categorical",
+          "confidence": 0.75,
+          "reason": "inferred from dtype categorical and cardinality 2",
+          "included_by_default": true
+        }
+      ],
+      "preview": [
+        {
+          "age": 22,
+          "monthly_usage": 74.03,
+          "tenure_months": 47,
+          "plan": "basic",
+          "churn": "yes"
+        },
+        {
+          "age": 58,
+          "monthly_usage": 46.41,
+          "tenure_months": 22,
+          "plan": "basic",
+          "churn": "yes"
+        },
+        {
+          "age": 52,
+          "monthly_usage": 34.65,
+          "tenure_months": 32,
+          "plan": "basic",
+          "churn": "no"
+        },
+        {
+          "age": 40,
+          "monthly_usage": 52.69,
+          "tenure_months": 19,
+          "plan": "plus",
+          "churn": "yes"
+        },
+        {
+          "age": 40,
+          "monthly_usage": 53.3,
+          "tenure_months": 19,
+          "plan": "basic",
+          "churn": "no"
+        },
+        {
+          "age": 62,
+          "monthly_usage": 70.39,
+          "tenure_months": 10,
+          "plan": "plus",
+          "churn": "yes"
+        },
+        {
+          "age": 22,
+          "monthly_usage": 62.53,
+          "tenure_months": 57,
+          "plan": "basic",
+          "churn": "yes"
+        },
+        {
+          "age": 54,
+          "monthly_usage": 55.35,
+          "tenure_months": 9,
+          "plan": "basic",
+          "churn": "yes"
+        },
+        {
+          "age": 28,
+          "monthly_usage": 71.95,
+          "tenure_months": 6,
+          "plan": "plus",
+          "churn": "yes"
+        },
+        {
+          "age": 22,
+          "monthly_usage": 32.17,
+          "tenure_months": 56,
+          "plan": "plus",
+          "churn": "no"
+        }
+      ],
+      "discovery": {
+        "recommended_candidate": {
+          "task": "classification",
+          "target": "plan",
+          "evidence": "3 distinct labels; smallest class has 75 rows (multiclass). Confirm it is an outcome, not an identifier."
+        },
+        "suggestions": [
+          {
+            "task": "classification",
+            "target": "plan",
+            "evidence": "3 distinct labels; smallest class has 75 rows (multiclass). Confirm it is an outcome, not an identifier."
+          },
+          {
+            "task": "classification",
+            "target": "churn",
+            "evidence": "2 distinct labels; smallest class has 102 rows (binary). Confirm it is an outcome, not an identifier."
+          },
+          {
+            "task": "clustering",
+            "target": "",
+            "evidence": "Multiple nonconstant candidate features; inspect clusters for real meaning."
+          },
+          {
+            "task": "anomaly",
+            "target": "",
+            "evidence": "Multiple candidate features; unusual observations can be flagged, not proven fraud."
+          },
+          {
+            "task": "regression",
+            "target": "age",
+            "evidence": "51 distinct numeric values; plausible continuous outcome. Confirm business meaning."
+          },
+          {
+            "task": "regression",
+            "target": "monthly_usage",
+            "evidence": "238 distinct numeric values; plausible continuous outcome. Confirm business meaning."
+          },
+          {
+            "task": "regression",
+            "target": "tenure_months",
+            "evidence": "58 distinct numeric values; plausible continuous outcome. Confirm business meaning."
+          }
+        ],
+        "limitations": "Statistical hints only; actual target, grouping and feature validity require human confirmation. Ranking is not enabled without a domain-specific relevance definition."
+      }
+    },
+    "task": {
+      "selection": {
+        "task": "classification",
+        "target": "churn",
+        "date": null,
+        "group": null,
+        "metric": "f1",
+        "exclude": [],
+        "training_mode": "balanced"
+      },
+      "discovery": {
+        "recommended_candidate": {
+          "task": "classification",
+          "target": "plan",
+          "evidence": "3 distinct labels; smallest class has 75 rows (multiclass). Confirm it is an outcome, not an identifier."
+        },
+        "suggestions": [
+          {
+            "task": "classification",
+            "target": "plan",
+            "evidence": "3 distinct labels; smallest class has 75 rows (multiclass). Confirm it is an outcome, not an identifier."
+          },
+          {
+            "task": "classification",
+            "target": "churn",
+            "evidence": "2 distinct labels; smallest class has 102 rows (binary). Confirm it is an outcome, not an identifier."
+          },
+          {
+            "task": "clustering",
+            "target": "",
+            "evidence": "Multiple nonconstant candidate features; inspect clusters for real meaning."
+          },
+          {
+            "task": "anomaly",
+            "target": "",
+            "evidence": "Multiple candidate features; unusual observations can be flagged, not proven fraud."
+          },
+          {
+            "task": "regression",
+            "target": "age",
+            "evidence": "51 distinct numeric values; plausible continuous outcome. Confirm business meaning."
+          },
+          {
+            "task": "regression",
+            "target": "monthly_usage",
+            "evidence": "238 distinct numeric values; plausible continuous outcome. Confirm business meaning."
+          },
+          {
+            "task": "regression",
+            "target": "tenure_months",
+            "evidence": "58 distinct numeric values; plausible continuous outcome. Confirm business meaning."
+          }
+        ],
+        "limitations": "Statistical hints only; actual target, grouping and feature validity require human confirmation. Ranking is not enabled without a domain-specific relevance definition."
+      }
+    },
+    "clean": {
+      "before_rows": 240,
+      "after_rows": 240,
+      "removed_rows": 0,
+      "duplicates_removed": 0,
+      "missing_before": 0,
+      "missing_after": 0,
+      "policy": "Trim category whitespace, normalize text spacing, parse detected dates, convert infinities to missing, remove exact duplicates and missing targets. Feature imputation and scaling fit only on training data; no automatic outlier deletion."
+    },
+    "eda": {
+      "rows": 240,
+      "histograms": {
+        "age": [
+          {
+            "bin": "18\u201323.1",
+            "count": 24
+          },
+          {
+            "bin": "23.1\u201328.2",
+            "count": 21
+          },
+          {
+            "bin": "28.2\u201333.3",
+            "count": 20
+          },
+          {
+            "bin": "33.3\u201338.4",
+            "count": 19
+          },
+          {
+            "bin": "38.4\u201343.5",
+            "count": 36
+          },
+          {
+            "bin": "43.5\u201348.6",
+            "count": 20
+          },
+          {
+            "bin": "48.6\u201353.7",
+            "count": 22
+          },
+          {
+            "bin": "53.7\u201358.8",
+            "count": 35
+          },
+          {
+            "bin": "58.8\u201363.9",
+            "count": 22
+          },
+          {
+            "bin": "63.9\u201369",
+            "count": 21
+          }
+        ],
+        "monthly_usage": [
+          {
+            "bin": "11.5\u201319.7",
+            "count": 6
+          },
+          {
+            "bin": "19.7\u201327.9",
+            "count": 8
+          },
+          {
+            "bin": "27.9\u201336.2",
+            "count": 32
+          },
+          {
+            "bin": "36.2\u201344.4",
+            "count": 37
+          },
+          {
+            "bin": "44.4\u201352.6",
+            "count": 51
+          },
+          {
+            "bin": "52.6\u201360.8",
+            "count": 48
+          },
+          {
+            "bin": "60.8\u201369",
+            "count": 26
+          },
+          {
+            "bin": "69\u201377.3",
+            "count": 22
+          },
+          {
+            "bin": "77.3\u201385.5",
+            "count": 7
+          },
+          {
+            "bin": "85.5\u201393.7",
+            "count": 3
+          }
+        ],
+        "tenure_months": [
+          {
+            "bin": "1\u20136.8",
+            "count": 30
+          },
+          {
+            "bin": "6.8\u201312.6",
+            "count": 30
+          },
+          {
+            "bin": "12.6\u201318.4",
+            "count": 21
+          },
+          {
+            "bin": "18.4\u201324.2",
+            "count": 14
+          },
+          {
+            "bin": "24.2\u201330",
+            "count": 26
+          },
+          {
+            "bin": "30\u201335.8",
+            "count": 24
+          },
+          {
+            "bin": "35.8\u201341.6",
+            "count": 24
+          },
+          {
+            "bin": "41.6\u201347.4",
+            "count": 23
+          },
+          {
+            "bin": "47.4\u201353.2",
+            "count": 22
+          },
+          {
+            "bin": "53.2\u201359",
+            "count": 26
+          }
+        ]
+      },
+      "box_summaries": {
+        "age": {
+          "min": 18.0,
+          "q1": 32.0,
+          "median": 43.5,
+          "q3": 56.25,
+          "max": 69.0
+        },
+        "monthly_usage": {
+          "min": 11.5,
+          "q1": 39.555,
+          "median": 50.230000000000004,
+          "q3": 59.5825,
+          "max": 93.71
+        },
+        "tenure_months": {
+          "min": 1.0,
+          "q1": 12.75,
+          "median": 29.0,
+          "q3": 44.0,
+          "max": 59.0
+        }
+      },
+      "frequencies": {
+        "plan": [
+          {
+            "value": "basic",
+            "count": 87
+          },
+          {
+            "value": "pro",
+            "count": 78
+          },
+          {
+            "value": "plus",
+            "count": 75
+          }
+        ],
+        "churn": [
+          {
+            "value": "no",
+            "count": 138
+          },
+          {
+            "value": "yes",
+            "count": 102
+          }
+        ]
+      },
+      "correlations": {
+        "age": {
+          "age": 1.0,
+          "monthly_usage": -0.02340299405283465,
+          "tenure_months": -0.06411226876826392
+        },
+        "monthly_usage": {
+          "age": -0.02340299405283465,
+          "monthly_usage": 1.0,
+          "tenure_months": 0.1179030058247012
+        },
+        "tenure_months": {
+          "age": -0.06411226876826392,
+          "monthly_usage": 0.1179030058247012,
+          "tenure_months": 1.0
+        }
+      },
+      "target": "churn",
+      "target_distribution": [
+        {
+          "value": "no",
+          "count": 138
+        },
+        {
+          "value": "yes",
+          "count": 102
+        }
+      ],
+      "missing": {
+        "age": 0,
+        "monthly_usage": 0,
+        "tenure_months": 0,
+        "plan": 0,
+        "churn": 0
+      },
+      "chart_limits": "Histograms: first 20 numeric columns, 10 bins; frequencies: top 15 categories per column; correlations: first 15 numeric columns. Statistics use all cleaned rows."
+    },
+    "features": {
+      "schema": {
+        "age": "numeric",
+        "monthly_usage": "numeric",
+        "tenure_months": "numeric",
+        "plan": "categorical"
+      },
+      "potential_identifiers": [],
+      "description": "Numeric/date imputation and standardization, one-hot encoding (max 40 categories per feature), TF-IDF (max 1000 terms per text column). All learned transforms fit on training rows only. Review identifiers and leakage manually."
+    },
+    "train": {
+      "candidates": [
+        {
+          "model": "Most frequent baseline",
+          "validation_score": 0.40499999999999997,
+          "seconds": 0.198,
+          "configuration": "DummyClassifier(strategy='most_frequent')"
+        },
+        {
+          "model": "Logistic regression",
+          "validation_score": 0.686529933481153,
+          "seconds": 1.393,
+          "configuration": "LogisticRegression(max_iter=500)"
+        },
+        {
+          "model": "Decision tree",
+          "validation_score": 0.686529933481153,
+          "seconds": 0.284,
+          "configuration": "DecisionTreeClassifier(max_depth=7, random_state=42)"
+        },
+        {
+          "model": "Random forest",
+          "validation_score": 0.6837044534412956,
+          "seconds": 1.389,
+          "configuration": "RandomForestClassifier(max_depth=14, n_estimators=80, n_jobs=1, random_state=42)"
+        },
+        {
+          "model": "Extra trees",
+          "validation_score": 0.625,
+          "seconds": 1.2,
+          "configuration": "ExtraTreesClassifier(max_depth=14, n_estimators=80, n_jobs=1, random_state=42)"
+        },
+        {
+          "model": "Gradient boosting",
+          "validation_score": 0.641531713900135,
+          "seconds": 1.092,
+          "configuration": "GradientBoostingClassifier(random_state=42)"
+        }
+      ],
+      "selected": "Logistic regression",
+      "metric": "f1",
+      "validation_score": 0.686529933481153,
+      "train_rows": 144,
+      "fit_rows": 144,
+      "validation_rows": 48,
+      "test_rows": 48,
+      "training_sampled": false,
+      "reason": "Best validation score; held-out test not used for selection.",
+      "split": "Stratified random",
+      "leakage_checks": {
+        "target_excluded": true,
+        "duplicate_fingerprint_overlap": 0,
+        "warnings": [],
+        "perfect_score_review": false
+      },
+      "limitations": "Preprocessing is fit inside each candidate pipeline using training rows only. Large-data modes may sample only the fitting partition; validation and test remain independent and full-size. Target-proxy warnings require domain review; statistical correlation is not proof of leakage.",
+      "fit_percentage": 100.0,
+      "full_training": false,
+      "model_version": "7b5749bead60429f16ec4754a56a2e12"
+    },
+    "evaluate": {
+      "metrics": {
+        "accuracy": 0.8333333333333334,
+        "f1": 0.8342151675485008,
+        "precision": 0.8379953379953379,
+        "recall": 0.8333333333333334,
+        "roc_auc": 0.9303571428571428
+      },
+      "labels": [
+        "no",
+        "yes"
+      ],
+      "confusion_matrix": [
+        [
+          23,
+          5
+        ],
+        [
+          3,
+          17
+        ]
+      ],
+      "classification_report": {
+        "no": {
+          "precision": 0.8846153846153846,
+          "recall": 0.8214285714285714,
+          "f1-score": 0.8518518518518519,
+          "support": 28.0
+        },
+        "yes": {
+          "precision": 0.7727272727272727,
+          "recall": 0.85,
+          "f1-score": 0.8095238095238095,
+          "support": 20.0
+        },
+        "accuracy": 0.8333333333333334,
+        "macro avg": {
+          "precision": 0.8286713286713286,
+          "recall": 0.8357142857142856,
+          "f1-score": 0.8306878306878307,
+          "support": 48.0
+        },
+        "weighted avg": {
+          "precision": 0.8379953379953379,
+          "recall": 0.8333333333333334,
+          "f1-score": 0.8342151675485008,
+          "support": 48.0
+        }
+      },
+      "roc_curve": [
+        {
+          "fpr": 0.0,
+          "tpr": 0.0
+        },
+        {
+          "fpr": 0.0,
+          "tpr": 0.05
+        },
+        {
+          "fpr": 0.0,
+          "tpr": 0.7
+        },
+        {
+          "fpr": 0.10714285714285714,
+          "tpr": 0.7
+        },
+        {
+          "fpr": 0.10714285714285714,
+          "tpr": 0.8
+        },
+        {
+          "fpr": 0.17857142857142858,
+          "tpr": 0.8
+        },
+        {
+          "fpr": 0.17857142857142858,
+          "tpr": 0.85
+        },
+        {
+          "fpr": 0.25,
+          "tpr": 0.85
+        },
+        {
+          "fpr": 0.25,
+          "tpr": 0.9
+        },
+        {
+          "fpr": 0.32142857142857145,
+          "tpr": 0.9
+        },
+        {
+          "fpr": 0.32142857142857145,
+          "tpr": 0.95
+        },
+        {
+          "fpr": 0.42857142857142855,
+          "tpr": 0.95
+        },
+        {
+          "fpr": 0.42857142857142855,
+          "tpr": 1.0
+        },
+        {
+          "fpr": 1.0,
+          "tpr": 1.0
+        }
+      ],
+      "precision_recall_curve": [
+        {
+          "recall": 1.0,
+          "precision": 0.4166666666666667
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.425531914893617
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.43478260869565216
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.4444444444444444
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.45454545454545453
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.46511627906976744
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.47619047619047616
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.4878048780487805
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.5
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.5128205128205128
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.5263157894736842
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.5405405405405406
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.5555555555555556
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.5714285714285714
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.5882352941176471
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.6060606060606061
+        },
+        {
+          "recall": 1.0,
+          "precision": 0.625
+        },
+        {
+          "recall": 0.95,
+          "precision": 0.6129032258064516
+        },
+        {
+          "recall": 0.95,
+          "precision": 0.6333333333333333
+        },
+        {
+          "recall": 0.95,
+          "precision": 0.6551724137931034
+        },
+        {
+          "recall": 0.95,
+          "precision": 0.6785714285714286
+        },
+        {
+          "recall": 0.9,
+          "precision": 0.6666666666666666
+        },
+        {
+          "recall": 0.9,
+          "precision": 0.6923076923076923
+        },
+        {
+          "recall": 0.9,
+          "precision": 0.72
+        },
+        {
+          "recall": 0.85,
+          "precision": 0.7083333333333334
+        },
+        {
+          "recall": 0.85,
+          "precision": 0.7391304347826086
+        },
+        {
+          "recall": 0.85,
+          "precision": 0.7727272727272727
+        },
+        {
+          "recall": 0.8,
+          "precision": 0.7619047619047619
+        },
+        {
+          "recall": 0.8,
+          "precision": 0.8
+        },
+        {
+          "recall": 0.8,
+          "precision": 0.8421052631578947
+        },
+        {
+          "recall": 0.75,
+          "precision": 0.8333333333333334
+        },
+        {
+          "recall": 0.7,
+          "precision": 0.8235294117647058
+        },
+        {
+          "recall": 0.7,
+          "precision": 0.875
+        },
+        {
+          "recall": 0.7,
+          "precision": 0.9333333333333333
+        },
+        {
+          "recall": 0.7,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.65,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.6,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.55,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.5,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.45,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.4,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.35,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.3,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.25,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.2,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.15,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.1,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.05,
+          "precision": 1.0
+        },
+        {
+          "recall": 0.0,
+          "precision": 1.0
+        }
+      ],
+      "test_rows": 48
+    },
+    "explain": {
+      "method": "Held-out permutation importance; predictive association, not causation.",
+      "importance": [
+        {
+          "feature": "monthly_usage",
+          "score": 0.3036788314566092
+        },
+        {
+          "feature": "tenure_months",
+          "score": 0.15172763699755565
+        },
+        {
+          "feature": "age",
+          "score": 0.006827024549222386
+        },
+        {
+          "feature": "plan",
+          "score": 0.006827024549222386
+        }
+      ]
+    },
+    "predict": {
+      "id": "833b72d108a87c6356b0b98dbb9531eb",
+      "timestamp": "2026-12-23T06:45:23.332885+00:00",
+      "model_version": "7b5749bead60429f16ec4754a56a2e12",
+      "rows": 1,
+      "outcomes": null,
+      "preview": [
+        {
+          "prediction": "no",
+          "probabilities": {
+            "no": 0.6748390934561628,
+            "yes": 0.32516090654383717
+          },
+          "max_probability": 0.6748390934561628
+        }
+      ],
+      "preview_note": "Preview at most 25; export contains every prediction.",
+      "history": [
+        {
+          "id": "833b72d108a87c6356b0b98dbb9531eb",
+          "timestamp": "2026-12-23T06:45:23.332885+00:00",
+          "model_version": "7b5749bead60429f16ec4754a56a2e12",
+          "rows": 1,
+          "outcomes": null
+        }
+      ]
+    },
+    "decisions": {
+      "batch": "833b72d108a87c6356b0b98dbb9531eb",
+      "engine": "Deterministic evidence-based rules (not LLM-generated)",
+      "recommendations": [
+        {
+          "id": "833b72d108a87c6356b0b98dbb9531eb:0",
+          "record": 1,
+          "action": "Prioritize human review",
+          "evidence": "Predicted class: no; max model probability: 0.675.",
+          "expected_impact": null,
+          "limitation": "No causal impact model or domain policy supplied; human approval required.",
+          "status": "approved"
+        }
+      ],
+      "note": "Up to 25 review items per batch; numerical outputs come from the actual model."
+    },
+    "review": {
+      "current": [
+        {
+          "id": "833b72d108a87c6356b0b98dbb9531eb:0",
+          "record": 1,
+          "action": "Prioritize human review",
+          "evidence": "Predicted class: no; max model probability: 0.675.",
+          "expected_impact": null,
+          "limitation": "No causal impact model or domain policy supplied; human approval required.",
+          "status": "approved"
+        }
+      ],
+      "history": [
+        {
+          "id": "833b72d108a87c6356b0b98dbb9531eb:0",
+          "status": "approved",
+          "comment": "",
+          "timestamp": "2026-12-23T06:45:34.050679+00:00"
+        }
+      ]
+    },
+    "monitor": {
+      "reference_rows": 240,
+      "incoming_rows": 1,
+      "drift": [
+        {
+          "feature": "age",
+          "method": "Absolute standardized mean difference",
+          "score": null,
+          "flag": false
+        },
+        {
+          "feature": "monthly_usage",
+          "method": "Absolute standardized mean difference",
+          "score": null,
+          "flag": false
+        },
+        {
+          "feature": "tenure_months",
+          "method": "Absolute standardized mean difference",
+          "score": null,
+          "flag": false
+        },
+        {
+          "feature": "plan",
+          "method": "Total variation distance",
+          "score": 1.0,
+          "flag": false
+        }
+      ],
+      "performance_on_user_supplied_outcomes": null,
+      "recommendation": "No flag under these heuristic thresholds; not proof of no drift.",
+      "limitations": "Exploratory drift vs cleaned dataset, not a formal significance test. Flags suppressed under 20 input rows. No degradation claim without outcomes."
+    },
+    "reports": {
+      "generated_at": "2026-12-23T06:45:36.594533+00:00",
+      "completed_stages": [
+        "profile",
+        "task",
+        "clean",
+        "eda",
+        "features",
+        "train",
+        "evaluate",
+        "explain",
+        "predict",
+        "decisions",
+        "review",
+        "monitor",
+        "reports"
+      ],
+      "formats": [
+        "JSON",
+        "PDF",
+        "XLSX",
+        "CSV prediction records"
+      ]
+    }
+  },
+  "model_registry": [
+    {
+      "id": "7b5749bead60429f16ec4754a56a2e12",
+      "dataset_id": "11e97db98cea90f7f5cd7a302843e67e",
+      "trained_at": "2026-12-23T06:45:16.232977+00:00",
+      "selected": "Logistic regression",
+      "metric": "f1",
+      "validation_score": 0.686529933481153
+    }
+  ],
+  "dataset_versions": [
+    {
+      "id": "11e97db98cea90f7f5cd7a302843e67e",
+      "name": "demo_classification.csv",
+      "rows": 240,
+      "columns": [
+        "age",
+        "monthly_usage",
+        "tenure_months",
+        "plan",
+        "churn"
+      ],
+      "size_bytes": 4886,
+      "uploaded_at": "2026-12-23T06:44:58.538089+00:00"
+    }
+  ],
+  "prediction_history": [
+    {
+      "id": "833b72d108a87c6356b0b98dbb9531eb",
+      "timestamp": "2026-12-23T06:45:23.332885+00:00",
+      "model_version": "7b5749bead60429f16ec4754a56a2e12",
+      "rows": 1,
+      "outcomes": null
+    }
+  ],
+  "review_history": [
+    {
+      "id": "833b72d108a87c6356b0b98dbb9531eb:0",
+      "status": "approved",
+      "comment": "",
+      "timestamp": "2026-12-23T06:45:34.050679+00:00"
+    }
+  ],
+  "limitations": [
+    "Only completed workflow outputs are included.",
+    "Statistical associations and model scores do not establish causality."
+  ]
+}

@@ -1,6 +1,20 @@
 # NEXTGEN AI 4.0
 **Local-first, dataset-driven decision intelligence — clean rebuild**
 
+> **Stable release v4.0.0.** The verified release commit is `820580c49ae7e3b36877c3006e77c8a4af1159fa`. The live deployment is [nextgen-ai-nba.onrender.com](https://nextgen-ai-nba.onrender.com), with `/healthz` returning HTTP 200. See [FINAL_VALIDATION_REPORT.md](FINAL_VALIDATION_REPORT.md) for the authoritative validation record and limitations.
+
+## Release quick reference
+
+- Python 3.12 is the recommended runtime; the launcher supports 3.12–3.14.
+- Workflow: upload → profile → task → clean → EDA → features → train → evaluate → explain → predict → decisions → review → monitor → reports.
+- Tasks: classification, regression, forecasting, clustering, anomaly detection.
+- Training modes: Quick (lightweight), Balanced (default), Advanced (broader bounded search). Large-data fitting reports the original training partition and actual fitted rows; `full_training` is opt-in when resources permit.
+- CI: [successful GitHub Actions run](https://github.com/GirishmaSajjarao/Decision_Intelligence/actions/runs/51266745697).
+- Benchmark evidence: [evidence/benchmarks/benchmark_results.jsonl](evidence/benchmarks/benchmark_results.jsonl).
+- Production screenshots and downloaded report evidence: `evidence/production_screenshots/`.
+
+Installation and startup instructions below apply to the stable release ZIP. Do not copy `data/`, `.venv/`, caches, or credentials between installations.
+
 NEXTGEN AI is an authenticated, persistent web application for working with tabular datasets. It calculates data quality, benchmarks suitable models, produces predictions from saved pipelines, generates evidence-based review items, and exports computed reports. The application does not pre-load demonstration datasets or pre-populate fake model results.
 
 ## Mandatory upload gate
