@@ -286,7 +286,7 @@ def image_prediction_history(p:str,u=Depends(current)): return db.project(u,p)["
 def image_predictions_json(p:str,batch:str,u=Depends(current)):
     rows=next((x for x in db.project(u,p)["state"].get("image_prediction_history",[]) if x["id"]==batch),None)
     if not rows: raise ValueError("Prediction batch not found.")
-    return JSONResponse(rows)
+    return JSONResponse(rows,headers={"Content-Disposition":f"attachment; filename=image_predictions_{batch}.json"})
 
 @app.get("/api/projects/{p}/image-predictions/{batch}/csv")
 def image_predictions_csv(p:str,batch:str,u=Depends(current)):
