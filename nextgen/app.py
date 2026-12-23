@@ -266,7 +266,24 @@ async def image_predict_batch(p:str,files:list[UploadFile]=File(...),u=Depends(c
         raw=await file.read(10*1024*1024+1)
         try: results.append({"file":file.filename,**_predict_image(raw,meta,artifact)})
         except ValueError as e: results.append({"file":file.filename,"error":str(e)})
-    state.setdefault("image_prediction_history",[]).append({"timestamp":utc(),"rows":len(results),"results":results}); db.save(u,p,state,"image_batch_prediction"); return {"results":results}
+    batch={"id":db.uid(),"timestamp":utc(),"rows":len(results),"results":results}; state.setdefault("image_prediction_history",[]).append(batch); db.save(u,p,state,"image_batch_prediction"); return batch
+
+@app.get("/api/projects/{p}/image-prediction-history")
+def image_prediction_history(p:str,u=Depends(current)): return db.project(u,p)["state"].get("image_prediction_history",[])
+
+@app.get("/api/projects/{p}/image-predictions/{batch}/json")
+def image_predictions_json(p:str,batch:str,u=Depends(current)):
+    rows=next((x for x in db.project(u,p)["state"].get("image_prediction_history",[]) if x["id"]==batch),None)
+    if not rows: raise ValueError("Prediction batch not found.")
+    return JSONResponse(rows)
+
+@app.get("/api/projects/{p}/image-predictions/{batch}/csv")
+def image_predictions_csv(p:str,batch:str,u=Depends(current)):
+    rows=next((x for x in db.project(u,p)["state"].get("image_prediction_history",[]) if x["id"]==batch),None)
+    if not rows: raise ValueError("Prediction batch not found.")
+    out=io.StringIO(); out.write("file,prediction,probability,inference_seconds,error\n")
+    for x in rows["results"]: out.write(",".join(str(x.get(k,"")) for k in ("file","prediction","probability","inference_seconds","error"))+"\n")
+    return Response(out.getvalue(),media_type="text/csv",headers={"Content-Disposition":f"attachment; filename=image_predictions_{batch}.csv"})
 
 @app.post("/api/projects/{p}/image-cancel")
 def image_cancel(p:str,u=Depends(current)):

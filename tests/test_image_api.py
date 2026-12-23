@@ -24,3 +24,7 @@ def test_image_upload_persists_profile_and_is_owned():
     sample=io.BytesIO(); Image.new("RGB",(16,16),(255,0,0)).save(sample,format="PNG")
     predicted=c.post(f"/api/projects/{p}/image-predict",files={"file":("query.png",sample.getvalue(),"image/png")})
     assert predicted.status_code==200 and predicted.json()["prediction"] in ("cats","dogs") and predicted.json()["inference_seconds"]>=0
+    a=io.BytesIO(); Image.new("RGB",(16,16),(0,0,255)).save(a,format="PNG")
+    batch=c.post(f"/api/projects/{p}/image-predict-batch",files=[("files",("a.png",sample.getvalue(),"image/png")),("files",("b.png",a.getvalue(),"image/png"))])
+    assert batch.status_code==200 and batch.json()["rows"]==2
+    bid=batch.json()["id"]; assert c.get(f"/api/projects/{p}/image-predictions/{bid}/csv").status_code==200
