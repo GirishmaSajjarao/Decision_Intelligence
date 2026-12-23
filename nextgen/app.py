@@ -589,6 +589,9 @@ def reports(p:str,fmt:str,u=Depends(current)):
     evaluation=s["results"].get("evaluate",{}); training=s["results"].get("train",{})
     report_time=utc()
     payload={"report_metadata":{"title":"NEXTGEN AI 4.0 Decision Intelligence Report","project":project["name"],"generated_at":report_time,"completed_stages":s["completed"]},"executive_summary":{"dataset_name":s["dataset"].get("name"),"rows":s["dataset"].get("rows"),"columns":len(s["dataset"].get("columns",[])),"task":s.get("results",{}).get("task",{}).get("selection",{}).get("task"),"selected_model":training.get("selected"),"evaluation_metrics":evaluation.get("metrics",{})},"dataset":s["dataset"],"results":s["results"],"model_registry":s["models"],"dataset_versions":s["versions"],"prediction_history":s.get("prediction_history",[]),"review_history":s.get("review_history",[]),"limitations":["Only completed workflow outputs are included.","Statistical associations and model scores do not establish causality."]}
+    if s.get("modality")=="image":
+        payload["report_metadata"].update({"title":"DecisionFlow AI | Image Classification Report","version":"5.0 development","modality":"image"})
+        payload["image_analysis"]={"model":s.get("image_model"),"rules":s.get("image_rules",{}),"decisions":s.get("image_decisions",[]),"reviews":s.get("image_review_history",[]),"monitoring":image_monitor(p,u),"note":"All image outputs are persisted workflow results; unavailable measurements are not inferred."}
     if fmt=="json": content=json.dumps(payload,indent=2).encode(); media="application/json"
     elif fmt=="xlsx":
         buf=io.BytesIO()
@@ -605,6 +608,10 @@ def reports(p:str,fmt:str,u=Depends(current)):
                     elif not isinstance(v,(dict,list)): rows.append({"field":k,"value":v})
                 if not rows: rows=[{"field":"technical_details","value":"See JSON export for complete nested results"}]
                 safe_frame(pd.DataFrame(rows)).to_excel(writer,sheet_name=stage[:31],index=False)
+            if s.get("modality")=="image":
+                pd.DataFrame([{"field":"model","value":s.get("image_model",{}).get("backend","Unavailable")},{"field":"device","value":s.get("image_model",{}).get("device","Unavailable")},{"field":"train_rows","value":s.get("image_model",{}).get("train_rows")},{"field":"validation_rows","value":s.get("image_model",{}).get("validation_rows")},{"field":"test_rows","value":s.get("image_model",{}).get("test_rows")}]).to_excel(writer,sheet_name="image_model",index=False)
+                safe_frame(pd.DataFrame(s.get("image_decisions",[]) or [{"message":"No decisions persisted"}])).to_excel(writer,sheet_name="image_decisions",index=False)
+                safe_frame(pd.DataFrame(s.get("image_review_history",[]) or [{"message":"No reviews persisted"}])).to_excel(writer,sheet_name="image_reviews",index=False)
             safe_frame(pd.DataFrame(s["models"] or [{"message":"No model registry entries"}])).to_excel(writer,sheet_name="model_registry",index=False)
             from openpyxl.styles import Font, PatternFill, Alignment
             for ws in writer.book.worksheets:
