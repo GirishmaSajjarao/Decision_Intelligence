@@ -14,3 +14,10 @@ def test_image_upload_persists_profile_and_is_owned():
     r=c.post(f"/api/projects/{p}/image-upload",files={"file":("images.zip",raw.getvalue(),"application/zip")})
     assert r.status_code==200 and r.json()["state"]["image_dataset"]["status"]=="validated"
     profile=c.get(f"/api/projects/{p}/image-profile"); assert profile.status_code==200 and profile.json()["total_images"]==10
+    started=c.post(f"/api/projects/{p}/image-train",json={"mode":"quick","epochs":1}); assert started.status_code==200
+    import time
+    for _ in range(120):
+        status=c.get(f"/api/projects/{p}/image-train-status").json()["job"]
+        if status["status"] in ("done","error","timeout","cancelled"): break
+        time.sleep(.5)
+    assert status["status"]=="done" and c.get(f"/api/projects/{p}/image-train-status").json()["model"]

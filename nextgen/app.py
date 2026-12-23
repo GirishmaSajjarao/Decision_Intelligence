@@ -189,6 +189,51 @@ def image_preview(p:str,version:str,entry:str,u=Depends(current)):
     except (KeyError,zipfile.BadZipFile): raise ValueError("Image preview not found.")
     suffix=safe.suffix.lower(); media={".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".webp":"image/webp",".bmp":"image/bmp",".tif":"image/tiff",".tiff":"image/tiff"}.get(suffix,"application/octet-stream")
     return Response(content,media_type=media)
+
+def image_train_job(u,p,job_id,version,mode,epochs):
+    started=time.monotonic()
+    try:
+        s=db.project(u,p)["state"]; raw=(db.folder(u,p,version)/"image_dataset.zip").read_bytes()
+        from .torch_vision import train_custom_cnn
+        def progress(event):
+            with lock:
+                state=db.project(u,p)["state"]; job=state.get("image_job",{})
+                if job.get("id")!=job_id or job.get("cancel_requested"): raise RuntimeError("Image training cancelled.")
+                timeout=int(os.getenv("NEXTGEN_IMAGE_TRAIN_TIMEOUT_SECONDS","1800"))
+                if time.monotonic()-started>timeout: raise TimeoutError(f"Image training exceeded {timeout} seconds.")
+                job.update(event); job["elapsed_seconds"]=round(time.monotonic()-started,2); job["heartbeat"]=utc(); state["image_job"]=job; db.save(u,p,state,"image_training_progress")
+        result=train_custom_cnn(raw,epochs=epochs,progress=progress)
+        with lock:
+            state=db.project(u,p)["state"]; d=db.folder(u,p,version); import torch
+            torch.save({"state_dict":result["model"].state_dict(),"labels":result["labels"],"feature_size":[32,32,3]},d/"image_model.pt")
+            state["image_model"]={"id":db.uid(),"artifact":"image_model.pt","trained_at":utc(),"metrics":result["history"][-1],"labels":result["labels"],"backend":result["backend"]}
+            state["image_job"]={"id":job_id,"status":"done","epoch":epochs,"total_epochs":epochs,"elapsed_seconds":round(time.monotonic()-started,2),"history":result["history"]}; db.save(u,p,state,"image_training_completed")
+    except Exception as e:
+        with lock:
+            state=db.project(u,p)["state"]; job=state.get("image_job",{}); job.update({"status":"cancelled" if str(e).startswith("Image training cancelled") else "timeout" if isinstance(e,TimeoutError) else "error","detail":str(e),"elapsed_seconds":round(time.monotonic()-started,2)}); state["image_job"]=job; db.save(u,p,state,"image_training_failed")
+
+@app.post("/api/projects/{p}/image-train")
+def image_train(p:str,body:dict=None,u=Depends(current)):
+    with lock:
+        state=db.project(u,p)["state"]
+        if not state.get("image_dataset") or state["image_dataset"].get("status")!="validated": raise ValueError("Validate an image dataset first.")
+        if state.get("image_job",{}).get("status") in ("running","cancelling"): raise HTTPException(409,"Image training is already running.")
+        mode=(body or {}).get("mode","quick"); epochs=int((body or {}).get("epochs",2))
+        if mode not in ("quick","balanced","advanced") or not 1<=epochs<=50: raise ValueError("Choose a valid mode and 1-50 epochs.")
+        job_id=db.uid(); state["image_job"]={"id":job_id,"status":"running","mode":mode,"epoch":0,"total_epochs":epochs,"history":[],"started_at":utc()}; db.save(u,p,state,"image_training_started")
+        pool.submit(image_train_job,u,p,job_id,state["image_dataset"]["id"],mode,epochs)
+        return db.project(u,p)
+
+@app.get("/api/projects/{p}/image-train-status")
+def image_train_status(p:str,u=Depends(current)):
+    return {"job":db.project(u,p)["state"].get("image_job",{"status":"idle"}),"model":db.project(u,p)["state"].get("image_model")}
+
+@app.post("/api/projects/{p}/image-cancel")
+def image_cancel(p:str,u=Depends(current)):
+    with lock:
+        state=db.project(u,p)["state"]
+        if state.get("image_job",{}).get("status")!="running": raise ValueError("No image training job is running.")
+        state["image_job"]["cancel_requested"]=True; state["image_job"]["status"]="cancelling"; db.save(u,p,state,"image_training_cancel_requested"); return db.project(u,p)
 @app.get("/api/samples")
 def samples(u=Depends(current)):
     return sorted(x.name for x in (BASE/"sample_data").glob("*.csv"))
