@@ -1,0 +1,16 @@
+import io, zipfile
+from PIL import Image
+from fastapi.testclient import TestClient
+from nextgen.app import app
+
+def test_image_upload_persists_profile_and_is_owned():
+    c=TestClient(app); email="image-api@example.test"; c.post("/api/register",json={"email":email,"password":"image-api-password"})
+    p=c.post("/api/projects",json={"name":"Image project"}).json()["id"]
+    raw=io.BytesIO();
+    with zipfile.ZipFile(raw,"w") as z:
+        for label,color in (("cats",(255,0,0)),("dogs",(0,0,255))):
+            for i in range(5):
+                b=io.BytesIO(); Image.new("RGB",(16,16),color).save(b,format="PNG"); z.writestr(f"{label}/{i}.png",b.getvalue())
+    r=c.post(f"/api/projects/{p}/image-upload",files={"file":("images.zip",raw.getvalue(),"application/zip")})
+    assert r.status_code==200 and r.json()["state"]["image_dataset"]["status"]=="validated"
+    profile=c.get(f"/api/projects/{p}/image-profile"); assert profile.status_code==200 and profile.json()["total_images"]==10

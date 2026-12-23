@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Depends
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import store as db, data, ml
+from . import store as db, data, ml, modalities
 
 BASE=Path(__file__).resolve().parents[1]
 logging.basicConfig(level=logging.INFO)
@@ -151,6 +151,28 @@ async def upload(p:str,file:UploadFile=File(...),u=Depends(current)):
     db.project(u,p)
     raw=await file.read(data.MAX_BYTES+1)
     return ingest(u,p,file.filename or "",raw)
+
+@app.post("/api/projects/{p}/image-upload")
+async def image_upload(p:str,file:UploadFile=File(...),u=Depends(current)):
+    """Persist a validated image ZIP in an image-specific, non-tabular state path."""
+    with lock:
+        project=db.project(u,p); s=project["state"]
+        raw=await file.read(250*1024*1024+1)
+        name=file.filename or ""
+        if not name.lower().endswith(".zip"): raise ValueError("Image datasets must be uploaded as a ZIP archive.")
+        profile=modalities.profile_image_zip(raw)
+        version=db.uid(); d=db.folder(u,p,version); d.mkdir(parents=True)
+        (d/"image_dataset.zip").write_bytes(raw)
+        meta={"id":version,"name":Path(name).name,"size_bytes":len(raw),"uploaded_at":utc(),"modality":"image","images":profile["total_images"],"classes":profile["classes"]}
+        s["image_dataset"]={"id":version,"metadata":meta,"profile":profile,"status":"validated"}
+        db.save(u,p,s,"image_dataset_validated")
+        return db.project(u,p)
+
+@app.get("/api/projects/{p}/image-profile")
+def image_profile(p:str,u=Depends(current)):
+    s=db.project(u,p)["state"]
+    if not s.get("image_dataset"): raise ValueError("Upload and validate an image dataset first.")
+    return s["image_dataset"]["profile"]
 @app.get("/api/samples")
 def samples(u=Depends(current)):
     return sorted(x.name for x in (BASE/"sample_data").glob("*.csv"))
