@@ -1,4 +1,4 @@
-import os, json, time, threading, shutil, secrets, io, re, logging, sqlite3
+import os, json, time, threading, shutil, secrets, io, re, logging, sqlite3, zipfile
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -40,6 +40,7 @@ class Account(BaseModel):
     password:str=Field(min_length=10,max_length=128)
 class ProjectName(BaseModel):
     name:str=Field(min_length=1,max_length=100)
+    modality:str="tabular"
 
 @app.middleware("http")
 async def security(request:Request, call_next):
@@ -104,8 +105,10 @@ def projects(u=Depends(current)):
 def create(body:ProjectName,u=Depends(current)):
     name=body.name.strip()
     if not name: raise ValueError("Enter a project name.")
+    if body.modality not in ("tabular","image"): raise ValueError("Choose tabular or image modality.")
     p=db.uid()
-    with db.conn() as c: c.execute("INSERT INTO projects VALUES(?,?,?,?,?)",(p,u,name,time.time(),json.dumps(db.blank())))
+    state=db.blank(); state["modality"]=body.modality
+    with db.conn() as c: c.execute("INSERT INTO projects VALUES(?,?,?,?,?)",(p,u,name,time.time(),json.dumps(state)))
     return db.project(u,p)
 @app.get("/api/projects/{p}")
 def read(p:str,u=Depends(current)): return db.project(u,p)
@@ -173,6 +176,19 @@ def image_profile(p:str,u=Depends(current)):
     s=db.project(u,p)["state"]
     if not s.get("image_dataset"): raise ValueError("Upload and validate an image dataset first.")
     return s["image_dataset"]["profile"]
+
+@app.get("/api/projects/{p}/image-preview/{version}/{entry:path}")
+def image_preview(p:str,version:str,entry:str,u=Depends(current)):
+    s=db.project(u,p)["state"]
+    if not s.get("image_dataset") or s["image_dataset"]["id"]!=version: raise ValueError("Image dataset version not found.")
+    safe=Path(entry)
+    if safe.is_absolute() or ".." in safe.parts: raise ValueError("Unsafe image path.")
+    archive=db.folder(u,p,version)/"image_dataset.zip"
+    try:
+        with zipfile.ZipFile(archive) as z: content=z.read(safe.as_posix())
+    except (KeyError,zipfile.BadZipFile): raise ValueError("Image preview not found.")
+    suffix=safe.suffix.lower(); media={".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".webp":"image/webp",".bmp":"image/bmp",".tif":"image/tiff",".tiff":"image/tiff"}.get(suffix,"application/octet-stream")
+    return Response(content,media_type=media)
 @app.get("/api/samples")
 def samples(u=Depends(current)):
     return sorted(x.name for x in (BASE/"sample_data").glob("*.csv"))

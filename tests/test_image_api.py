@@ -1,10 +1,10 @@
-import io, zipfile
+import io, zipfile, uuid
 from PIL import Image
 from fastapi.testclient import TestClient
 from nextgen.app import app
 
 def test_image_upload_persists_profile_and_is_owned():
-    c=TestClient(app); email="image-api@example.test"; c.post("/api/register",json={"email":email,"password":"image-api-password"})
+    c=TestClient(app); email=f"image-api-{uuid.uuid4().hex[:8]}@example.test"; c.post("/api/register",json={"email":email,"password":"image-api-password"})
     p=c.post("/api/projects",json={"name":"Image project"}).json()["id"]
     raw=io.BytesIO();
     with zipfile.ZipFile(raw,"w") as z:
