@@ -40,3 +40,6 @@ def test_image_upload_persists_profile_and_is_owned():
     decisions=c.get(f"/api/projects/{p}/image-decisions"); assert decisions.status_code==200 and decisions.json()["decisions"]
     review=c.post(f"/api/projects/{p}/image-review",json={"decision_id":decisions.json()["decisions"][0]["id"],"status":"approved","comment":"Reviewed image"})
     assert review.status_code==200 and review.json()["original_prediction"]
+    monitoring=c.get(f"/api/projects/{p}/image-monitor")
+    assert monitoring.status_code==200 and monitoring.json()["total_predictions"] >= 1
+    assert "ground-truth" in " ".join(monitoring.json()["limitations"])

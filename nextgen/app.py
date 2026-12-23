@@ -336,6 +336,30 @@ def image_review(p:str,body:dict,u=Depends(current)):
     entry={"decision_id":did,"status":status,"corrected_class":body.get("corrected_class"),"comment":str(body.get("comment",""))[:2000],"timestamp":utc(),"original_prediction":item["prediction"],"original_action":item["action"]}
     s.setdefault("image_review_history",[]).append(entry); item["status"]=status; db.save(u,p,s,"image_review_recorded"); return entry
 
+@app.get("/api/projects/{p}/image-monitor")
+def image_monitor(p:str,u=Depends(current)):
+    """Return persisted image-prediction monitoring facts, without inferring accuracy."""
+    s=db.project(u,p)["state"]
+    history=s.get("image_prediction_history",[])
+    rows=[r for b in history for r in b.get("results",[]) if not r.get("error")]
+    counts={}
+    probabilities=[]; latencies=[]
+    for r in rows:
+        label=str(r.get("prediction")); counts[label]=counts.get(label,0)+1
+        if isinstance(r.get("probability"),(int,float)): probabilities.append(float(r["probability"]))
+        if isinstance(r.get("inference_seconds"),(int,float)): latencies.append(float(r["inference_seconds"]))
+    reviews=s.get("image_review_history",[])
+    return {"model_version":s.get("image_model",{}).get("id"),"total_predictions":len(rows),
+            "predicted_class_distribution":counts,"probability_summary":{
+                "count":len(probabilities),"mean":round(sum(probabilities)/len(probabilities),6) if probabilities else None,
+                "low_confidence_count":sum(x<.7 for x in probabilities)},
+            "inference_latency":{"count":len(latencies),"mean_seconds":round(sum(latencies)/len(latencies),6) if latencies else None,
+                "p95_seconds":round(sorted(latencies)[max(0,int(len(latencies)*.95)-1)],6) if latencies else None},
+            "reviews":{"total":len(reviews),"approved":sum(x.get("status")=="approved" for x in reviews),
+                "rejected":sum(x.get("status")=="rejected" for x in reviews),"corrected":sum(bool(x.get("corrected_class")) for x in reviews)},
+            "batches":[{"timestamp":b.get("timestamp"),"rows":b.get("rows",0),"model_version":b.get("model_version")} for b in history],
+            "limitations":["Prediction confidence is not accuracy.","Performance metrics require verified ground-truth labels."]}
+
 @app.post("/api/projects/{p}/image-gradcam")
 async def image_gradcam(p:str,file:UploadFile=File(...),u=Depends(current)):
     state=db.project(u,p)["state"]; meta=state.get("image_model")
@@ -494,7 +518,7 @@ def run_stage(p:str,stage:str,body:dict,u=Depends(current)):
             item=items[i]; item["status"]=status; entry={"id":item["id"],"status":status,"comment":comment,"timestamp":utc()}
             s.setdefault("review_history",[]).append(entry); r={"current":items,"history":s["review_history"]}
             if "reports" in s["completed"]: s["completed"].remove("reports"); s["results"].pop("reports",None)
-        elif stage=="monitor": r=monitor(u,p,s)
+        elif stage=="monitor": r=image_monitor(p,u) if s.get("modality")=="image" else monitor(u,p,s)
         elif stage=="reports": r={"generated_at":utc(),"completed_stages":s["completed"]+["reports"],"formats":["JSON","PDF","XLSX","CSV prediction records"]}
         else: raise ValueError("Unknown stage.")
         db.finish(s,stage,data.plain(r)); db.save(u,p,s,stage+"_completed")
