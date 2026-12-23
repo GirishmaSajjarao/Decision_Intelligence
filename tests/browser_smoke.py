@@ -23,8 +23,9 @@ try:
         page.get_by_label("Password").fill("browser-test-password")
         page.get_by_role("button",name="Register",exact=True).click()
         expect(page.get_by_role("heading",name="Projects",exact=True)).to_be_visible()
-        page.once("dialog",lambda d:d.accept("Browser validation"))
         page.get_by_role("button",name="+ New project").click()
+        page.locator("#modal-value").fill("Browser validation")
+        page.get_by_role("button",name="Continue",exact=True).click()
         expect(page.get_by_role("heading",name="Dataset upload",exact=True)).to_be_visible()
         for name in ["profile","task","clean","eda","features","train","evaluate","explain","predict","decisions","review","monitor","reports"]:
             expect(page.locator(f'[data-stage="{name}"]')).to_be_disabled()

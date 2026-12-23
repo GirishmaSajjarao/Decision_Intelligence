@@ -187,6 +187,9 @@ def train_job(u,p,version,job_id):
             with lock:
                 s=db.project(u,p)["state"]
                 if s.get("job",{}).get("id")!=job_id: return
+                if s["job"].get("cancel_requested"): raise RuntimeError("Training cancelled by user.")
+                timeout=int(os.getenv("NEXTGEN_TRAIN_TIMEOUT_SECONDS","1800"))
+                if time.monotonic()-started>timeout: raise TimeoutError(f"Training exceeded the {timeout}-second safety timeout.")
                 s["job"].update({"status":"running","current_model":current,"completed_models":done,"total_models":total,"elapsed_seconds":round(time.monotonic()-started,1),"leaderboard":scores,"heartbeat":utc()})
                 db.save(u,p,s,"training_progress")
         s=db.project(u,p)["state"]; b=ml.train(cleaned(u,p,s),s["results"]["task"]["selection"],s["results"]["features"],progress)
@@ -200,7 +203,15 @@ def train_job(u,p,version,job_id):
     except Exception as e:
         log.exception("Training failed")
         with lock:
-            s=db.project(u,p)["state"]; s["job"]={"status":"error","detail":str(e),"id":job_id}; db.save(u,p,s,"training_failed")
+            s=db.project(u,p)["state"]; s["job"]={"status":"cancelled" if isinstance(e,RuntimeError) and str(e).startswith("Training cancelled") else "timeout" if isinstance(e,TimeoutError) else "error","detail":str(e),"id":job_id}; db.save(u,p,s,"training_failed")
+
+@app.post("/api/projects/{p}/cancel-training")
+def cancel_training(p:str,u=Depends(current)):
+    with lock:
+        s=db.project(u,p)["state"]
+        if s.get("job",{}).get("status")!="running": raise ValueError("No training job is currently running.")
+        s["job"]["cancel_requested"]=True; s["job"]["status"]="cancelling"; db.save(u,p,s,"training_cancel_requested")
+        return db.project(u,p)
 def records_to_json(X): return data.plain(X.replace({np.nan:None}).to_dict("records"))
 def predict_and_save(u,p,s,body):
     b=bundle(u,p,s); records=body.get("records"); horizon=int(body.get("horizon",5))
