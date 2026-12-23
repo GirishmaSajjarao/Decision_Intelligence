@@ -305,6 +305,37 @@ def image_predictions_xlsx(p:str,batch:str,u=Depends(current)):
     for x in rows["results"]: ws.append([x.get(k) for k in ("file","prediction","probability","inference_seconds","error")])
     wb.save(out); return Response(out.getvalue(),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename=image_predictions_{batch}.xlsx"})
 
+@app.post("/api/projects/{p}/image-rules")
+def image_rules_save(p:str,body:dict,u=Depends(current)):
+    rules=body.get("rules",[]); fallback=str(body.get("fallback_action","Review prediction manually"))[:500]
+    if not isinstance(rules,list) or len(rules)>100: raise ValueError("Rules must be a list of at most 100 items.")
+    clean=[]
+    for r in rules:
+        if not isinstance(r,dict) or not str(r.get("predicted_class","")).strip() or not str(r.get("action","")).strip(): raise ValueError("Each rule needs a predicted class and action.")
+        threshold=float(r.get("min_probability",0));
+        if not 0<=threshold<=1: raise ValueError("Rule probability must be between 0 and 1.")
+        clean.append({"predicted_class":str(r["predicted_class"]),"min_probability":threshold,"action":str(r["action"])[:500],"priority":int(r.get("priority",0)),"human_review":bool(r.get("human_review",False)),"description":str(r.get("description",""))[:1000]})
+    s=db.project(u,p)["state"]; s["image_rules"]={"version":db.uid(),"rules":sorted(clean,key=lambda x:-x["priority"]),"fallback_action":fallback,"updated_at":utc()}; db.save(u,p,s,"image_rules_saved"); return s["image_rules"]
+
+@app.get("/api/projects/{p}/image-decisions")
+def image_decisions(p:str,u=Depends(current)):
+    s=db.project(u,p)["state"]; rules=s.get("image_rules",{}); decisions=[]
+    for batch in s.get("image_prediction_history",[]):
+        for i,pred in enumerate(batch.get("results",[])):
+            if pred.get("error"): continue
+            match=next((r for r in rules.get("rules",[]) if r["predicted_class"]==pred.get("prediction") and pred.get("probability",0)>=r["min_probability"]),None)
+            decisions.append({"id":f"{batch['id']}:{i}","prediction_id":f"{batch['id']}:{i}","model_version":s.get("image_model",{}).get("id"),"timestamp":batch["timestamp"],"prediction":pred["prediction"],"probability":pred["probability"],"action":match["action"] if match else rules.get("fallback_action","Review prediction manually"),"priority":match["priority"] if match else 0,"human_review":match["human_review"] if match else True,"rule_version":rules.get("version"),"status":"pending"})
+    s["image_decisions"]=decisions; db.save(u,p,s,"image_decisions_generated"); return {"decisions":decisions}
+
+@app.post("/api/projects/{p}/image-review")
+def image_review(p:str,body:dict,u=Depends(current)):
+    s=db.project(u,p)["state"]; did=str(body.get("decision_id","")); item=next((x for x in s.get("image_decisions",[]) if x["id"]==did),None)
+    if not item: raise ValueError("Decision not found.")
+    status=body.get("status");
+    if status not in ("approved","rejected","needs_review"): raise ValueError("Invalid review status.")
+    entry={"decision_id":did,"status":status,"corrected_class":body.get("corrected_class"),"comment":str(body.get("comment",""))[:2000],"timestamp":utc(),"original_prediction":item["prediction"],"original_action":item["action"]}
+    s.setdefault("image_review_history",[]).append(entry); item["status"]=status; db.save(u,p,s,"image_review_recorded"); return entry
+
 @app.post("/api/projects/{p}/image-gradcam")
 async def image_gradcam(p:str,file:UploadFile=File(...),u=Depends(current)):
     state=db.project(u,p)["state"]; meta=state.get("image_model")

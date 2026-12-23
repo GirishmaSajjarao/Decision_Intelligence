@@ -35,3 +35,8 @@ def test_image_upload_persists_profile_and_is_owned():
     assert zipped.status_code==200 and zipped.json()["rows"]==2
     cam=c.post(f"/api/projects/{p}/image-gradcam",files={"file":("query.png",sample.getvalue(),"image/png")})
     assert cam.status_code==200 and cam.headers["content-type"]=="image/png" and len(cam.content)>100
+    rules=c.post(f"/api/projects/{p}/image-rules",json={"fallback_action":"Manual review","rules":[{"predicted_class":"cats","min_probability":0,"action":"Inspect cat","priority":5,"human_review":True}]})
+    assert rules.status_code==200
+    decisions=c.get(f"/api/projects/{p}/image-decisions"); assert decisions.status_code==200 and decisions.json()["decisions"]
+    review=c.post(f"/api/projects/{p}/image-review",json={"decision_id":decisions.json()["decisions"][0]["id"],"status":"approved","comment":"Reviewed image"})
+    assert review.status_code==200 and review.json()["original_prediction"]
