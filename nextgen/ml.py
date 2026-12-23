@@ -101,9 +101,19 @@ def supervised(df,cfg,plan,progress=None):
     if mode=="quick":
         keep={"Most frequent baseline","Mean baseline","Logistic regression","Ridge","Decision tree"}
         models={k:v for k,v in models.items() if k in keep}
+    elif mode=="balanced" and len(df)>100000:
+        # Large balanced jobs benchmark representative linear/tree candidates;
+        # avoid four costly ensemble fits on the same 100k fitting sample.
+        keep={"Most frequent baseline","Mean baseline","Logistic regression","Ridge","Decision tree","Random forest"}
+        models={k:v for k,v in models.items() if k in keep}
+        for k,v in models.items():
+            if hasattr(v,"n_estimators"): v.set_params(n_estimators=24)
     elif mode=="advanced":
+        if len(df)>100000:
+            keep={"Most frequent baseline","Mean baseline","Logistic regression","Ridge","Decision tree","Random forest"}
+            models={k:v for k,v in models.items() if k in keep}
         for k,v in list(models.items()):
-            if hasattr(v,"n_estimators"): v.set_params(n_estimators=120)
+            if hasattr(v,"n_estimators"): v.set_params(n_estimators=30 if len(df)>100000 else 120)
     choice=cfg.get("model_choice","auto")
     if choice!="auto":
         if choice not in models: raise ValueError(f"Model {choice} is unavailable for {task}.")
@@ -115,6 +125,16 @@ def supervised(df,cfg,plan,progress=None):
         missing=[sorted(labels-set(y.iloc[i])) for i in (tr,va,te)]
         if any(missing): raise ValueError("Each train, validation and test split must contain every class; add data or adjust the split/group column.")
     metric=cfg["metric"]; lower=metric in ("mae","rmse")
+    # Keep validation and test independent and full-size, while bounding only the
+    # expensive fitting partition for large datasets. This is disclosed in the
+    # report and makes Quick usable on production-sized files.
+    fit_idx=tr
+    cap=None
+    if mode=="quick": cap=min(len(tr),50000)
+    elif mode=="balanced" and len(df)>100000: cap=min(len(tr),100000)
+    if cap and len(tr)>cap:
+        rng=np.random.default_rng(int(cfg.get("random_state",42)))
+        fit_idx=np.sort(rng.choice(tr,size=cap,replace=False))
     scores=[]; fitted={}
     total=len(models)
     if progress: progress(0,total,None,[])
@@ -122,7 +142,7 @@ def supervised(df,cfg,plan,progress=None):
         start=time.perf_counter()
         m=Pipeline([("preprocess",processor(schema)),("estimator",est)])
         try:
-            m.fit(X.iloc[tr],y.iloc[tr]); pred=m.predict(X.iloc[va]); prob=m.predict_proba(X.iloc[va]) if task=="classification" else None
+            m.fit(X.iloc[fit_idx],y.iloc[fit_idx]); pred=m.predict(X.iloc[va]); prob=m.predict_proba(X.iloc[va]) if task=="classification" else None
             score=float(metric_value(task,metric,y.iloc[va],pred,prob,getattr(m,"classes_",None)))
             if not np.isfinite(score): raise ValueError("Nonfinite metric")
             scores.append({"model":name,"validation_score":score,"seconds":round(time.perf_counter()-start,3),"configuration":str(est)})
@@ -149,7 +169,10 @@ def supervised(df,cfg,plan,progress=None):
     ev["test_rows"]=len(te)
     try:
         scoring={"accuracy":"accuracy","f1":"f1_weighted","precision":"precision_weighted","recall":"recall_weighted","roc_auc":"roc_auc_ovr" if task=="classification" and y.nunique()>2 else "roc_auc","mae":"neg_mean_absolute_error","rmse":"neg_root_mean_squared_error","r2":"r2"}[metric]
-        importance=permutation_importance(model,xt,yt,n_repeats=3,random_state=42,scoring=scoring,max_samples=min(1,1000/len(xt)),n_jobs=1)
+        # Explanation is post-training. Bound it separately on large test sets so
+        # it cannot dominate the training/evaluation request.
+        imp_rows=min(len(xt),1000)
+        importance=permutation_importance(model,xt.iloc[:imp_rows],yt.iloc[:imp_rows],n_repeats=1 if len(df)>100000 else 3,random_state=42,scoring=scoring,max_samples=1.0,n_jobs=1)
         explain={"method":"Held-out permutation importance; predictive association, not causation.","importance":sorted([{"feature":c,"score":v} for c,v in zip(schema,importance.importances_mean)],key=lambda a:-a["score"])}
     except Exception as e: explain={"method":"Permutation importance unavailable","reason":str(e)}
     feature_warnings=[]
@@ -160,7 +183,7 @@ def supervised(df,cfg,plan,progress=None):
             feature_warnings.append({"feature":c,"reason":"name resembles a target or outcome field; inspect for leakage"})
     fp=pd.util.hash_pandas_object(df, index=False)
     overlap=int(fp.iloc[tr].isin(set(fp.iloc[va].tolist())|set(fp.iloc[te].tolist())).sum())
-    report={"candidates":scores,"selected":best["model"],"metric":metric,"validation_score":best["validation_score"],"train_rows":len(tr),"validation_rows":len(va),"test_rows":len(te),"reason":"Best validation score; held-out test not used for selection.","split":"Duplicate-group-aware stratified random" if fp.nunique()<len(fp) else "Group-aware" if cfg.get("group") else "Stratified random" if task=="classification" else "Random", "leakage_checks":{"target_excluded":cfg["target"] not in schema,"duplicate_fingerprint_overlap":overlap,"warnings":feature_warnings,"perfect_score_review":task=="classification" and bool(all(abs(float(v)-1.0)<1e-12 for v in ev["metrics"].values()))}, "limitations":"Preprocessing is fit inside each candidate pipeline using training rows only. Target-proxy warnings require domain review; statistical correlation is not proof of leakage."}
+    report={"candidates":scores,"selected":best["model"],"metric":metric,"validation_score":best["validation_score"],"train_rows":len(tr),"fit_rows":len(fit_idx),"validation_rows":len(va),"test_rows":len(te),"training_sampled":len(fit_idx)<len(tr),"reason":"Best validation score; held-out test not used for selection.","split":"Duplicate-group-aware stratified random" if fp.nunique()<len(fp) else "Group-aware" if cfg.get("group") else "Stratified random" if task=="classification" else "Random", "leakage_checks":{"target_excluded":cfg["target"] not in schema,"duplicate_fingerprint_overlap":overlap,"warnings":feature_warnings,"perfect_score_review":task=="classification" and bool(all(abs(float(v)-1.0)<1e-12 for v in ev["metrics"].values()))}, "limitations":"Preprocessing is fit inside each candidate pipeline using training rows only. Large-data modes may sample only the fitting partition; validation and test remain independent and full-size. Target-proxy warnings require domain review; statistical correlation is not proof of leakage."}
     return {"model":model,"task":task,"schema":schema,"config":cfg,"training":plain(report),"evaluation":plain(ev),"explanation":plain(explain)}
 def forecast_run(df,cfg):
     target,date=cfg["target"],cfg["date"]
