@@ -43,3 +43,10 @@ def test_image_upload_persists_profile_and_is_owned():
     monitoring=c.get(f"/api/projects/{p}/image-monitor")
     assert monitoring.status_code==200 and monitoring.json()["total_predictions"] >= 1
     assert "ground-truth" in " ".join(monitoring.json()["limitations"])
+    ev=c.get(f"/api/projects/{p}/image-evaluation-results?page=1&page_size=2")
+    assert ev.status_code==200 and ev.json()["total"]==2 and len(ev.json()["records"])==2
+    rec=ev.json()["records"][0]; thumb=c.get(f"/api/projects/{p}/image-evaluation-results/{rec['image_id']}/thumbnail")
+    assert thumb.status_code==200 and thumb.headers["content-type"].startswith("image/")
+    assert c.get(f"/api/projects/{p}/image-evaluation-results?correct=true").json()["total"] >= 0
+    other=TestClient(app); other.post("/api/register",json={"email":f"isolated-{uuid.uuid4().hex[:8]}@example.test","password":"image-api-password"})
+    assert other.get(f"/api/projects/{p}/image-evaluation-results").status_code==404

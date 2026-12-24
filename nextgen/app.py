@@ -206,7 +206,7 @@ def image_train_job(u,p,job_id,version,mode,epochs):
         with lock:
             state=db.project(u,p)["state"]; d=db.folder(u,p,version); import torch
             torch.save({"state_dict":result["model"].state_dict(),"labels":result["labels"],"feature_size":[32,32,3]},d/"image_model.pt")
-            state["image_model"]={"id":db.uid(),"artifact":"image_model.pt","trained_at":utc(),"metrics":result["history"][-1],"test_metrics":result.get("test_metrics",{}),"confusion_matrix":result.get("confusion_matrix"),"classification_report":result.get("classification_report"),"history":result.get("history",[]),"train_rows":result["train_rows"],"validation_rows":result["validation_rows"],"test_rows":result.get("test_rows",0),"labels":result["labels"],"backend":result["backend"]}
+            state["image_model"]={"id":db.uid(),"artifact":"image_model.pt","trained_at":utc(),"metrics":result["history"][-1],"test_metrics":result.get("test_metrics",{}),"confusion_matrix":result.get("confusion_matrix"),"classification_report":result.get("classification_report"),"history":result.get("history",[]),"train_rows":result["train_rows"],"validation_rows":result["validation_rows"],"test_rows":result.get("test_rows",0),"test_records":result.get("test_records",[]),"labels":result["labels"],"backend":result["backend"]}
             state["image_job"]={"id":job_id,"status":"done","epoch":epochs,"total_epochs":epochs,"elapsed_seconds":round(time.monotonic()-started,2),"history":result["history"]}; db.save(u,p,state,"image_training_completed")
     except Exception as e:
         with lock:
@@ -233,6 +233,23 @@ def image_evaluation(p:str,u=Depends(current)):
     model=db.project(u,p)["state"].get("image_model")
     if not model: raise ValueError("Complete image training before evaluation.")
     return {"metrics":model.get("test_metrics",{}),"confusion_matrix":model.get("confusion_matrix"),"classification_report":model.get("classification_report"),"history":model.get("history",[]),"partitions":{"train":model.get("train_rows"),"validation":model.get("validation_rows"),"test":model.get("test_rows")},"model":model.get("backend"),"note":"Metrics are from the independent held-out test partition; it was not used for model selection."}
+
+@app.get("/api/projects/{p}/image-evaluation-results")
+def image_evaluation_results(p:str,page:int=1,page_size:int=25,correct:bool|None=None,klass:str|None=None,min_confidence:float|None=None,u=Depends(current)):
+    state=db.project(u,p)["state"]; model=state.get("image_model",{}); rows=list(model.get("test_records",[]))
+    if correct is not None: rows=[x for x in rows if x.get("correct")==correct]
+    if klass: rows=[x for x in rows if x.get("ground_truth")==klass or x.get("predicted")==klass]
+    if min_confidence is not None: rows=[x for x in rows if float(x.get("probability",0))>=min_confidence]
+    page=max(1,page); page_size=min(100,max(1,page_size)); total=len(rows); start=(page-1)*page_size
+    return {"records":rows[start:start+page_size],"page":page,"page_size":page_size,"total":total,"pages":(total+page_size-1)//page_size if total else 0,"dataset_version":state.get("image_dataset",{}).get("id"),"model_version":model.get("id")}
+
+@app.get("/api/projects/{p}/image-evaluation-results/{image_id}/thumbnail")
+def image_evaluation_thumbnail(p:str,image_id:str,u=Depends(current)):
+    state=db.project(u,p)["state"]; record=next((x for x in state.get("image_model",{}).get("test_records",[]) if x.get("image_id")==image_id),None)
+    if not record: raise ValueError("Evaluation image not found.")
+    archive=db.folder(u,p,state["image_dataset"]["id"])/"image_dataset.zip"
+    with zipfile.ZipFile(archive) as z: content=z.read(record["file"])
+    return Response(content,media_type="image/png",headers={"X-Dataset-Version":state["image_dataset"]["id"],"Cache-Control":"private, max-age=60"})
 
 def _predict_image(raw,model_meta,artifact):
     import torch
