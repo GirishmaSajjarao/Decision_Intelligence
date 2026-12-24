@@ -1,0 +1,206 @@
+{
+  "report_metadata": {
+    "title": "DecisionFlow AI | Image Classification Report",
+    "project": "Decision acceptance",
+    "generated_at": "2026-12-24T06:11:45.418186+00:00",
+    "completed_stages": [],
+    "version": "5.0 development",
+    "modality": "image"
+  },
+  "executive_summary": {
+    "dataset_name": "tmpcnbdnn2t.zip",
+    "rows": 10,
+    "columns": 2,
+    "task": null,
+    "selected_model": "PyTorch CPU custom CNN",
+    "evaluation_metrics": {
+      "accuracy": 0.5,
+      "precision_weighted": 0.25,
+      "recall_weighted": 0.5,
+      "f1_weighted": 0.3333333333333333,
+      "precision_macro": 0.25,
+      "recall_macro": 0.5,
+      "f1_macro": 0.3333333333333333
+    }
+  },
+  "dataset": {
+    "name": "tmpcnbdnn2t.zip",
+    "rows": 10,
+    "columns": [
+      "cats",
+      "dogs"
+    ]
+  },
+  "results": {},
+  "model_registry": [],
+  "dataset_versions": [],
+  "prediction_history": [],
+  "review_history": [],
+  "limitations": [
+    "Only completed workflow outputs are included.",
+    "Statistical associations and model scores do not establish causality."
+  ],
+  "image_analysis": {
+    "model": {
+      "id": "bc7336705f6841030c56e484bf1d20cd",
+      "artifact": "image_model.pt",
+      "trained_at": "2026-12-24T06:11:43.342972+00:00",
+      "metrics": {
+        "epoch": 2,
+        "epochs": 2,
+        "train_loss": 0.6971484422683716,
+        "validation_loss": 0.5812572836875916,
+        "validation_accuracy": 1.0,
+        "elapsed_seconds": 0.06301289999100845
+      },
+      "test_metrics": {
+        "accuracy": 0.5,
+        "precision_weighted": 0.25,
+        "recall_weighted": 0.5,
+        "f1_weighted": 0.3333333333333333,
+        "precision_macro": 0.25,
+        "recall_macro": 0.5,
+        "f1_macro": 0.3333333333333333
+      },
+      "confusion_matrix": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "classification_report": {
+        "cats": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1-score": 0.0,
+          "support": 1.0
+        },
+        "dogs": {
+          "precision": 0.5,
+          "recall": 1.0,
+          "f1-score": 0.6666666666666666,
+          "support": 1.0
+        },
+        "accuracy": 0.5,
+        "macro avg": {
+          "precision": 0.25,
+          "recall": 0.5,
+          "f1-score": 0.3333333333333333,
+          "support": 2.0
+        },
+        "weighted avg": {
+          "precision": 0.25,
+          "recall": 0.5,
+          "f1-score": 0.3333333333333333,
+          "support": 2.0
+        }
+      },
+      "history": [
+        {
+          "epoch": 1,
+          "epochs": 2,
+          "train_loss": 0.712712824344635,
+          "validation_loss": 0.589959979057312,
+          "validation_accuracy": 1.0,
+          "elapsed_seconds": 0.02908439999737311
+        },
+        {
+          "epoch": 2,
+          "epochs": 2,
+          "train_loss": 0.6971484422683716,
+          "validation_loss": 0.5812572836875916,
+          "validation_accuracy": 1.0,
+          "elapsed_seconds": 0.06301289999100845
+        }
+      ],
+      "train_rows": 7,
+      "validation_rows": 1,
+      "test_rows": 2,
+      "labels": [
+        "cats",
+        "dogs"
+      ],
+      "backend": "PyTorch CPU custom CNN"
+    },
+    "rules": {
+      "version": "1412a442ae34c6a475c08a0f4321fa78",
+      "rules": [
+        {
+          "predicted_class": "cats",
+          "min_probability": 0.0,
+          "action": "Inspect updated rule",
+          "priority": 9,
+          "human_review": true,
+          "description": ""
+        }
+      ],
+      "fallback_action": "Escalate",
+      "updated_at": "2026-12-24T06:11:44.145573+00:00"
+    },
+    "decisions": [
+      {
+        "id": "e87961e8da3016ee3bf9d5773dfa2e46:0",
+        "prediction_id": "e87961e8da3016ee3bf9d5773dfa2e46:0",
+        "model_version": "bc7336705f6841030c56e484bf1d20cd",
+        "timestamp": "2026-12-24T06:11:44.085553+00:00",
+        "prediction": "dogs",
+        "probability": 0.5311774611473083,
+        "action": "Escalate",
+        "priority": 0,
+        "human_review": true,
+        "rule_version": "1412a442ae34c6a475c08a0f4321fa78",
+        "status": "approved"
+      }
+    ],
+    "reviews": [
+      {
+        "decision_id": "e87961e8da3016ee3bf9d5773dfa2e46:0",
+        "status": "approved",
+        "corrected_class": "dogs",
+        "comment": "Reviewer correction",
+        "timestamp": "2026-12-24T06:11:44.208308+00:00",
+        "original_prediction": "dogs",
+        "original_action": "Escalate"
+      }
+    ],
+    "monitoring": {
+      "model_version": "bc7336705f6841030c56e484bf1d20cd",
+      "total_predictions": 1,
+      "predicted_class_distribution": {
+        "dogs": 1
+      },
+      "probability_summary": {
+        "count": 1,
+        "mean": 0.531177,
+        "low_confidence_count": 1
+      },
+      "inference_latency": {
+        "count": 1,
+        "mean_seconds": 0.001672,
+        "p95_seconds": 0.001672
+      },
+      "reviews": {
+        "total": 1,
+        "approved": 1,
+        "rejected": 0,
+        "corrected": 1
+      },
+      "batches": [
+        {
+          "timestamp": "2026-12-24T06:11:44.085553+00:00",
+          "rows": 1,
+          "model_version": null
+        }
+      ],
+      "limitations": [
+        "Prediction confidence is not accuracy.",
+        "Performance metrics require verified ground-truth labels."
+      ]
+    },
+    "note": "All image outputs are persisted workflow results; unavailable measurements are not inferred."
+  }
+}

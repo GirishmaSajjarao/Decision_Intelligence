@@ -584,9 +584,19 @@ def download_clean(p:str,u=Depends(current)):
     return Response(safe_frame(cleaned(u,p,s)).to_csv(index=False),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=cleaned.csv"})
 @app.get("/api/projects/{p}/reports/{fmt}")
 def reports(p:str,fmt:str,u=Depends(current)):
-    project=db.project(u,p); s=project["state"]; db.check_stage(s,"reports")
-    if "reports" not in s["completed"]: raise HTTPException(409,"Generate reports first.")
+    project=db.project(u,p); s=project["state"]
+    if s.get("modality")!="image": db.check_stage(s,"reports")
+    # Image reports are generated directly from their validated persisted workflow
+    # state; they do not use the tabular stage runner.
+    if "reports" not in s["completed"] and not (s.get("modality")=="image" and s.get("image_model")):
+        raise HTTPException(409,"Generate reports first.")
     evaluation=s["results"].get("evaluate",{}); training=s["results"].get("train",{})
+    if s.get("modality")=="image":
+        image_meta=s.get("image_dataset",{}).get("metadata",{})
+        if not isinstance(s.get("dataset"),dict): s["dataset"]={"name":image_meta.get("name","image_dataset.zip"),"rows":image_meta.get("images",0),"columns":image_meta.get("classes",[])}
+        model=s.get("image_model",{})
+        evaluation={"metrics":model.get("test_metrics",{}),"test_rows":model.get("test_rows",0),"confusion_matrix":model.get("confusion_matrix"),"classification_report":model.get("classification_report"),"history":model.get("history",[])}
+        training={"selected":model.get("backend","Custom CNN"),"test_rows":model.get("test_rows",0),"history":model.get("history",[]),"config":{"device":model.get("device","cpu"),"labels":model.get("labels",[])}}
     report_time=utc()
     payload={"report_metadata":{"title":"NEXTGEN AI 4.0 Decision Intelligence Report","project":project["name"],"generated_at":report_time,"completed_stages":s["completed"]},"executive_summary":{"dataset_name":s["dataset"].get("name"),"rows":s["dataset"].get("rows"),"columns":len(s["dataset"].get("columns",[])),"task":s.get("results",{}).get("task",{}).get("selection",{}).get("task"),"selected_model":training.get("selected"),"evaluation_metrics":evaluation.get("metrics",{})},"dataset":s["dataset"],"results":s["results"],"model_registry":s["models"],"dataset_versions":s["versions"],"prediction_history":s.get("prediction_history",[]),"review_history":s.get("review_history",[]),"limitations":["Only completed workflow outputs are included.","Statistical associations and model scores do not establish causality."]}
     if s.get("modality")=="image":
@@ -678,6 +688,11 @@ def reports(p:str,fmt:str,u=Depends(current)):
                         if len(pairs)>1: structured.append(styled(pairs))
                     else: structured.append(styled([["Field","Value"],[k,str(v)[:300]]]))
                 story.extend(structured[:10] or [Paragraph("No persisted result is available for this stage.",styles["Small"])])
+        if s.get("modality")=="image":
+            story.append(PageBreak()); story.append(Paragraph("DecisionFlow AI image analysis",styles["Section"]))
+            story.append(Paragraph("Next Best Action recommendations and human-review outcomes are derived from the persisted prediction and review records. Monitoring confidence is descriptive and must not be interpreted as accuracy without verified ground truth.",styles["BodyText"]))
+            story.append(Paragraph("Limitations and conclusion",styles["Section"]))
+            story.append(Paragraph("Transfer-learning architectures are unavailable in this CPU custom-CNN release. Results are limited to the uploaded dataset, held-out test partition, configured rules and recorded reviews. Validate model behavior with representative labeled data before operational use.",styles["BodyText"]))
         try:
             doc.build(story,onFirstPage=footer,onLaterPages=footer)
         except Exception as exc:
