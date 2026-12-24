@@ -284,11 +284,12 @@ def image_batch_job(u,p,job_id,items):
         state=db.project(u,p)["state"]; meta=state["image_model"]; artifact=db.folder(u,p,state["image_dataset"]["id"])/meta["artifact"]
         results=[]; total=len(items); started=time.monotonic()
         for index,(name,raw) in enumerate(items):
-            delay=float(os.getenv("NEXTGEN_IMAGE_BATCH_DELAY_SECONDS","0"))
+            delay=float(os.getenv("NEXTGEN_IMAGE_BATCH_DELAY_SECONDS","0")) if os.getenv("NEXTGEN_ENV")=="test" else 0
             if delay>0: time.sleep(delay)
             state=db.project(u,p)["state"]; job=state.get("image_batch_jobs",{}).get(job_id,{})
             if job.get("cancel_requested"): job.update({"status":"cancelled","finished_at":utc()}); state["image_batch_jobs"][job_id]=job; db.save(u,p,state,"image_batch_cancelled"); return
-            if time.monotonic()-started>int(os.getenv("NEXTGEN_IMAGE_BATCH_TIMEOUT_SECONDS","300")):
+            timeout=int(os.getenv("NEXTGEN_IMAGE_BATCH_TIMEOUT_SECONDS","300")) if os.getenv("NEXTGEN_ENV")=="test" else 300
+            if time.monotonic()-started>timeout:
                 job.update({"status":"timeout","finished_at":utc()}); state["image_batch_jobs"][job_id]=job; db.save(u,p,state,"image_batch_timeout"); return
             try: results.append({"file":name,**_predict_image(raw,meta,artifact)})
             except Exception as exc: results.append({"file":name,"error":str(exc)})
@@ -311,7 +312,9 @@ async def image_batch_job_start(p:str,files:list[UploadFile]=File(...),u=Depends
             with zipfile.ZipFile(io.BytesIO(raw)) as z: items.extend((m.filename,z.read(m)) for m in z.infolist() if not m.is_dir() and Path(m.filename).suffix.lower() in modalities.IMAGE_EXTENSIONS)
         else: items.append((file.filename or "image",raw))
     if not items or len(items)>100: raise ValueError("Batch must contain 1 to 100 images.")
-    job_id=db.uid(); jobs[job_id]={"id":job_id,"status":"queued","processed":0,"successful":0,"failed":0,"total":len(items),"created_at":utc()}; db.save(u,p,state,"image_batch_queued"); pool.submit(image_batch_job,u,p,job_id,items); return jobs[job_id]
+    job_id=db.uid(); store=db.folder(u,p,state["image_dataset"]["id"])/"batch_jobs"/job_id; store.mkdir(parents=True)
+    for i,(name,content) in enumerate(items): (store/f"{i}.bin").write_bytes(content)
+    jobs[job_id]={"id":job_id,"status":"queued","processed":0,"successful":0,"failed":0,"total":len(items),"created_at":utc(),"storage":str(store),"names":[x[0] for x in items]}; db.save(u,p,state,"image_batch_queued"); pool.submit(image_batch_job,u,p,job_id,items); return jobs[job_id]
 
 @app.get("/api/projects/{p}/image-batch-jobs/{job_id}")
 def image_batch_job_status(p:str,job_id:str,u=Depends(current)):
@@ -323,6 +326,17 @@ def image_batch_job_cancel(p:str,job_id:str,u=Depends(current)):
     if not job: raise ValueError("Batch job not found.")
     if job.get("status") in ("completed","failed","cancelled","timeout"): return job
     job["cancel_requested"]=True; job["status"]="cancelling"; db.save(u,p,state,"image_batch_cancel_requested"); return job
+
+@app.post("/api/projects/{p}/image-batch-jobs/{job_id}/retry")
+def image_batch_job_retry(p:str,job_id:str,u=Depends(current)):
+    state=db.project(u,p)["state"]; old=state.get("image_batch_jobs",{}).get(job_id)
+    if not old: raise ValueError("Batch job not found.")
+    if old.get("status") not in ("cancelled","timeout","failed"): raise ValueError("Only cancelled, timed-out or failed jobs can be retried.")
+    active_job=next((x for x in state.get("image_batch_jobs",{}).values() if x.get("status") in ("queued","running","cancelling")),None)
+    if active_job: raise HTTPException(409,"An image batch job is already running.")
+    store=Path(old.get("storage","")); items=[(name,(store/f"{i}.bin").read_bytes()) for i,name in enumerate(old.get("names",[])) if (store/f"{i}.bin").exists()]
+    if not items: raise ValueError("Retry input files are unavailable.")
+    new_id=db.uid(); state.setdefault("image_batch_jobs",{})[new_id]={"id":new_id,"status":"queued","processed":0,"successful":0,"failed":0,"total":len(items),"created_at":utc(),"storage":str(store),"names":[x[0] for x in items],"retry_of":job_id}; db.save(u,p,state,"image_batch_retry_queued"); pool.submit(image_batch_job,u,p,new_id,items); return state["image_batch_jobs"][new_id]
 
 @app.get("/api/projects/{p}/image-prediction-history")
 def image_prediction_history(p:str,u=Depends(current)): return db.project(u,p)["state"].get("image_prediction_history",[])
