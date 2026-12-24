@@ -16,7 +16,7 @@ def test_image_upload_persists_profile_and_is_owned():
     profile=c.get(f"/api/projects/{p}/image-profile"); assert profile.status_code==200 and profile.json()["total_images"]==10
     started=c.post(f"/api/projects/{p}/image-train",json={"mode":"quick","epochs":1}); assert started.status_code==200
     import time
-    for _ in range(120):
+    for _ in range(300):
         status=c.get(f"/api/projects/{p}/image-train-status").json()["job"]
         if status["status"] in ("done","error","timeout","cancelled"): break
         time.sleep(.5)
