@@ -284,6 +284,8 @@ def image_batch_job(u,p,job_id,items):
         state=db.project(u,p)["state"]; meta=state["image_model"]; artifact=db.folder(u,p,state["image_dataset"]["id"])/meta["artifact"]
         results=[]; total=len(items); started=time.monotonic()
         for index,(name,raw) in enumerate(items):
+            delay=float(os.getenv("NEXTGEN_IMAGE_BATCH_DELAY_SECONDS","0"))
+            if delay>0: time.sleep(delay)
             state=db.project(u,p)["state"]; job=state.get("image_batch_jobs",{}).get(job_id,{})
             if job.get("cancel_requested"): job.update({"status":"cancelled","finished_at":utc()}); state["image_batch_jobs"][job_id]=job; db.save(u,p,state,"image_batch_cancelled"); return
             if time.monotonic()-started>int(os.getenv("NEXTGEN_IMAGE_BATCH_TIMEOUT_SECONDS","300")):
