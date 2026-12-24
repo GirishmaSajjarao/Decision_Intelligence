@@ -38,7 +38,8 @@ def train_custom_cnn(raw, epochs=2, size=32, progress=None, seed=42):
         for item in names:
             with Image.open(io.BytesIO(z.read(item))) as im:
                 a=np.asarray(im.convert("RGB").resize((size,size)),dtype=np.float32).transpose(2,0,1)/255
-            X.append(a); y.append(lookup[Path(item.filename).parts[0]])
+            item_name=item.filename if hasattr(item,"filename") else str(item)
+            X.append(a); y.append(lookup[Path(item_name).parts[0]])
             names.append(item.filename if hasattr(item,"filename") else str(item))
     if len(labels)<2 or len(X)<10: raise ValueError("CNN training requires at least 10 images in two class folders.")
     x=torch.tensor(np.stack(X)); target=torch.tensor(y,dtype=torch.long); perm=torch.randperm(len(target)); a=max(2,int(len(target)*.7)); b=max(a+1,int(len(target)*.85)); tr,va,te=perm[:a],perm[a:b],perm[b:]
