@@ -279,6 +279,49 @@ async def image_predict_batch(p:str,files:list[UploadFile]=File(...),u=Depends(c
             except ValueError as e: results.append({"file":name,"error":str(e)})
     batch={"id":db.uid(),"timestamp":utc(),"rows":len(results),"results":results}; state.setdefault("image_prediction_history",[]).append(batch); db.save(u,p,state,"image_batch_prediction"); return batch
 
+def image_batch_job(u,p,job_id,items):
+    try:
+        state=db.project(u,p)["state"]; meta=state["image_model"]; artifact=db.folder(u,p,state["image_dataset"]["id"])/meta["artifact"]
+        results=[]; total=len(items); started=time.monotonic()
+        for index,(name,raw) in enumerate(items):
+            state=db.project(u,p)["state"]; job=state.get("image_batch_jobs",{}).get(job_id,{})
+            if job.get("cancel_requested"): job.update({"status":"cancelled","finished_at":utc()}); state["image_batch_jobs"][job_id]=job; db.save(u,p,state,"image_batch_cancelled"); return
+            if time.monotonic()-started>int(os.getenv("NEXTGEN_IMAGE_BATCH_TIMEOUT_SECONDS","300")):
+                job.update({"status":"timeout","finished_at":utc()}); state["image_batch_jobs"][job_id]=job; db.save(u,p,state,"image_batch_timeout"); return
+            try: results.append({"file":name,**_predict_image(raw,meta,artifact)})
+            except Exception as exc: results.append({"file":name,"error":str(exc)})
+            job.update({"status":"running","processed":index+1,"successful":sum("error" not in x for x in results),"failed":sum("error" in x for x in results),"total":total,"results":results,"heartbeat":utc()}); state["image_batch_jobs"][job_id]=job; db.save(u,p,state,"image_batch_progress")
+        batch={"id":job_id,"timestamp":utc(),"rows":len(results),"results":results}; state.setdefault("image_prediction_history",[]).append(batch)
+        state["image_batch_jobs"][job_id].update({"status":"completed","finished_at":utc(),"batch_id":job_id,"results":results}); db.save(u,p,state,"image_batch_completed")
+    except Exception as exc:
+        state=db.project(u,p)["state"]; state.setdefault("image_batch_jobs",{}).setdefault(job_id,{}).update({"status":"failed","error":str(exc),"finished_at":utc()}); db.save(u,p,state,"image_batch_failed")
+
+@app.post("/api/projects/{p}/image-batch-jobs")
+async def image_batch_job_start(p:str,files:list[UploadFile]=File(...),u=Depends(current)):
+    state=db.project(u,p)["state"]
+    if not state.get("image_model"): raise ValueError("Complete image training before batch inference.")
+    jobs=state.setdefault("image_batch_jobs",{}); active_job=next((x for x in jobs.values() if x.get("status") in ("queued","running")),None)
+    if active_job: raise HTTPException(409,"An image batch job is already running.")
+    items=[]
+    for file in files:
+        raw=await file.read(10*1024*1024+1)
+        if (file.filename or "").lower().endswith(".zip"):
+            with zipfile.ZipFile(io.BytesIO(raw)) as z: items.extend((m.filename,z.read(m)) for m in z.infolist() if not m.is_dir() and Path(m.filename).suffix.lower() in modalities.IMAGE_EXTENSIONS)
+        else: items.append((file.filename or "image",raw))
+    if not items or len(items)>100: raise ValueError("Batch must contain 1 to 100 images.")
+    job_id=db.uid(); jobs[job_id]={"id":job_id,"status":"queued","processed":0,"successful":0,"failed":0,"total":len(items),"created_at":utc()}; db.save(u,p,state,"image_batch_queued"); pool.submit(image_batch_job,u,p,job_id,items); return jobs[job_id]
+
+@app.get("/api/projects/{p}/image-batch-jobs/{job_id}")
+def image_batch_job_status(p:str,job_id:str,u=Depends(current)):
+    return db.project(u,p)["state"].get("image_batch_jobs",{}).get(job_id) or (_ for _ in ()).throw(ValueError("Batch job not found."))
+
+@app.post("/api/projects/{p}/image-batch-jobs/{job_id}/cancel")
+def image_batch_job_cancel(p:str,job_id:str,u=Depends(current)):
+    state=db.project(u,p)["state"]; job=state.get("image_batch_jobs",{}).get(job_id)
+    if not job: raise ValueError("Batch job not found.")
+    if job.get("status") in ("completed","failed","cancelled","timeout"): return job
+    job["cancel_requested"]=True; job["status"]="cancelling"; db.save(u,p,state,"image_batch_cancel_requested"); return job
+
 @app.get("/api/projects/{p}/image-prediction-history")
 def image_prediction_history(p:str,u=Depends(current)): return db.project(u,p)["state"].get("image_prediction_history",[])
 
