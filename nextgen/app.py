@@ -235,11 +235,12 @@ def image_evaluation(p:str,u=Depends(current)):
     return {"metrics":model.get("test_metrics",{}),"confusion_matrix":model.get("confusion_matrix"),"classification_report":model.get("classification_report"),"history":model.get("history",[]),"partitions":{"train":model.get("train_rows"),"validation":model.get("validation_rows"),"test":model.get("test_rows")},"model":model.get("backend"),"note":"Metrics are from the independent held-out test partition; it was not used for model selection."}
 
 @app.get("/api/projects/{p}/image-evaluation-results")
-def image_evaluation_results(p:str,page:int=1,page_size:int=25,correct:bool|None=None,klass:str|None=None,min_confidence:float|None=None,u=Depends(current)):
+def image_evaluation_results(p:str,page:int=1,page_size:int=25,correct:bool|None=None,klass:str|None=None,min_confidence:float|None=None,search:str|None=None,u=Depends(current)):
     state=db.project(u,p)["state"]; model=state.get("image_model",{}); rows=list(model.get("test_records",[]))
     if correct is not None: rows=[x for x in rows if x.get("correct")==correct]
     if klass: rows=[x for x in rows if x.get("ground_truth")==klass or x.get("predicted")==klass]
     if min_confidence is not None: rows=[x for x in rows if float(x.get("probability",0))>=min_confidence]
+    if search: rows=[x for x in rows if search.lower() in str(x.get("file","")).lower() or search.lower() in str(x.get("ground_truth","")).lower() or search.lower() in str(x.get("predicted","")).lower()]
     page=max(1,page); page_size=min(100,max(1,page_size)); total=len(rows); start=(page-1)*page_size
     return {"records":rows[start:start+page_size],"page":page,"page_size":page_size,"total":total,"pages":(total+page_size-1)//page_size if total else 0,"dataset_version":state.get("image_dataset",{}).get("id"),"model_version":model.get("id")}
 
