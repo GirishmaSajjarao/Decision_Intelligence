@@ -288,7 +288,7 @@ def image_batch_job(u,p,job_id,items):
             if delay>0: time.sleep(delay)
             state=db.project(u,p)["state"]; job=state.get("image_batch_jobs",{}).get(job_id,{})
             if job.get("cancel_requested"): job.update({"status":"cancelled","finished_at":utc()}); state["image_batch_jobs"][job_id]=job; db.save(u,p,state,"image_batch_cancelled"); return
-            timeout=int(os.getenv("NEXTGEN_IMAGE_BATCH_TIMEOUT_SECONDS","300")) if os.getenv("NEXTGEN_ENV")=="test" else 300
+            timeout=float(job.get("timeout_seconds", float(os.getenv("NEXTGEN_IMAGE_BATCH_TIMEOUT_SECONDS","300")) if os.getenv("NEXTGEN_ENV")=="test" else 300))
             if time.monotonic()-started>timeout:
                 job.update({"status":"timeout","finished_at":utc()}); state["image_batch_jobs"][job_id]=job; db.save(u,p,state,"image_batch_timeout"); return
             try: results.append({"file":name,**_predict_image(raw,meta,artifact)})
@@ -336,7 +336,7 @@ def image_batch_job_retry(p:str,job_id:str,u=Depends(current)):
     if active_job: raise HTTPException(409,"An image batch job is already running.")
     store=Path(old.get("storage","")); items=[(name,(store/f"{i}.bin").read_bytes()) for i,name in enumerate(old.get("names",[])) if (store/f"{i}.bin").exists()]
     if not items: raise ValueError("Retry input files are unavailable.")
-    new_id=db.uid(); state.setdefault("image_batch_jobs",{})[new_id]={"id":new_id,"status":"queued","processed":0,"successful":0,"failed":0,"total":len(items),"created_at":utc(),"storage":str(store),"names":[x[0] for x in items],"retry_of":job_id}; db.save(u,p,state,"image_batch_retry_queued"); pool.submit(image_batch_job,u,p,new_id,items); return state["image_batch_jobs"][new_id]
+    new_id=db.uid(); state.setdefault("image_batch_jobs",{})[new_id]={"id":new_id,"status":"queued","processed":0,"successful":0,"failed":0,"total":len(items),"created_at":utc(),"storage":str(store),"names":[x[0] for x in items],"retry_of":job_id,"timeout_seconds":300}; db.save(u,p,state,"image_batch_retry_queued"); pool.submit(image_batch_job,u,p,new_id,items); return state["image_batch_jobs"][new_id]
 
 @app.get("/api/projects/{p}/image-prediction-history")
 def image_prediction_history(p:str,u=Depends(current)): return db.project(u,p)["state"].get("image_prediction_history",[])
